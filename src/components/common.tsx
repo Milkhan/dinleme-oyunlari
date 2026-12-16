@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Eye, EyeOff, Star, Trophy, Volume2, X } from 'lucide-react';
 import { TimerRegistry } from '@/engine/timers';
 import { stopAllAudio } from '@/audio/audioEngine';
@@ -84,6 +84,40 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Yapışkan üst bar yüksekliği                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Üst barın gerçek yüksekliğini ölçüp kök öğeye `--sticky-offset` olarak yazar.
+ * Bar yapışkan değilse (ör. dar ekranda akışta kalan iki katlı bar) 0 yazılır.
+ * Bağlantı atlamaları (scroll-margin-top) ve yapışkan yan paneller bu değeri kullanır;
+ * böylece hiçbir içerik barın altında kalmaz, sabit piksel tahmini gerekmez.
+ */
+export function useStickyOffset<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const update = () => {
+      const pos = getComputedStyle(el).position;
+      const h = pos === 'sticky' || pos === 'fixed' ? Math.ceil(el.getBoundingClientRect().height) : 0;
+      root.style.setProperty('--sticky-offset', `${h}px`);
+    };
+    update();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', update);
+      root.style.setProperty('--sticky-offset', '0px');
+    };
+  }, []);
+  return ref;
+}
+
+/* ------------------------------------------------------------------ */
 /* Ekran başlığı                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -95,8 +129,9 @@ export function ScreenHeader(props: {
   right?: ReactNode;
   kid?: boolean;
 }) {
+  const ref = useStickyOffset<HTMLElement>();
   return (
-    <header className={cx('topbar', props.kid && 'topbar--kid')}>
+    <header ref={ref} className={cx('topbar', props.kid && 'topbar--kid')}>
       {props.onBack ? (
         <button type="button" className="icon-btn" onClick={props.onBack} aria-label={props.backLabel ?? 'Geri dön'}>
           <ArrowLeft size={24} strokeWidth={2.4} aria-hidden />

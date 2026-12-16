@@ -93,6 +93,12 @@
   --speaker: 128px;
   --page-max: 1180px;
   --gutter: clamp(16px, 3.5vw, 32px);
+  /* Yapışkan üst barın ölçülen yüksekliği (useStickyOffset yazar). Bağlantı atlamaları
+     ve yapışkan yan paneller bunu kullanır; bar akıştaysa 0'dır. */
+  --sticky-offset: 0px;
+  /* Bar içeriği sayfa içeriğiyle aynı hizada: tam genişlik zemin, ortalanmış içerik */
+  --bar-inline: max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
+  --bar-bg: rgba(250, 247, 242, 0.94);
 
   /* Hareket */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -175,7 +181,7 @@ button:disabled {
 }
 
 /* Yatay kayan şeritlerde halka kırpılmasın diye içe çizilir */
-.toolbar :focus-visible,
+.appbar__tools :focus-visible,
 .filter :focus-visible,
 .tabs :focus-visible {
   outline-offset: -1px;
@@ -223,9 +229,16 @@ svg {
 }
 
 /* ---------- 3. Uygulama kabuğu (safe-area) ---------- */
+/* Üst güvenli alan (çentik/durum çubuğu) kabukta değil, her ekranın üst barında verilir:
+   kabukta verilirse kaydırınca kaybolur ve yapışkan bar çentiğin altına girer. */
 .app {
   min-height: 100dvh;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* Bağlantı (#bölüm) atlamalarında hedef, yapışkan barın altında kalmaz */
+[id] {
+  scroll-margin-top: calc(var(--sticky-offset) + 16px);
 }
 
 .page {
@@ -252,19 +265,22 @@ svg {
   max-width: 860px;
 }
 
-/* ---------- 4. Üst çubuk ---------- */
+/* ---------- 4. Üst çubuk (ekran başlığı: geri + başlık + sağ alan) ----------
+   Uygulama barıyla (.appbar) aynı zemin, kenar, yükseklik ve katman: ekranlar arası
+   geçişte bar zıplamaz. Akışta yer kaplar (sticky), içerik hiçbir zaman altına girmez. */
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 30;
   display: grid;
-  grid-template-columns: var(--tap) 1fr auto;
+  grid-template-columns: var(--tap) minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding: 12px var(--gutter);
-  background: rgba(250, 247, 242, 0.9);
-  backdrop-filter: saturate(1.2) blur(10px);
-  -webkit-backdrop-filter: saturate(1.2) blur(10px);
+  min-height: 64px;
+  padding: calc(8px + env(safe-area-inset-top)) var(--bar-inline) 8px;
+  background: var(--bar-bg);
+  backdrop-filter: saturate(1.2) blur(12px);
+  -webkit-backdrop-filter: saturate(1.2) blur(12px);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1226,36 +1242,15 @@ svg {
 /* ==========================================================================
    10. Profil (karşılama) ekranı
    ========================================================================== */
+/* Marka üst barda; burada yalnız sayfa girişi (başlık + alt başlık) kalır */
 .welcome {
   width: 100%;
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: 24px var(--gutter) 8px;
+  padding: clamp(20px, 3vw, 32px) var(--gutter) 4px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.welcome__brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.welcome__logo {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 18px;
-  background: var(--sun);
-  border: 2px solid var(--sun-rim);
-  color: var(--ink);
-  box-shadow: 0 4px 0 var(--sun-deep);
-  transform: rotate(-6deg);
+  flex-direction: column;
+  gap: 4px;
 }
 
 .welcome__title {
@@ -1496,157 +1491,346 @@ svg {
 /* ==========================================================================
    11. Ana menü
    ========================================================================== */
-.home-head {
-  width: 100%;
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: 16px var(--gutter) 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+/* ---------- Uygulama üst barı (.appbar) ----------
+   1. satır: marka (Ana sayfa) + aktif kişi rozeti [+ uç alan]
+   2. kademe: yetişkin araçları (hafif şerit). ≥1200px'te araçlar 1. satırın sağına çıkar.
+
+   Yerleşim kuralları (taşma/binme olmaması için):
+   - Tek satırlı bar (araçsız: kişi seçimi) her genişlikte yapışkandır.
+   - Araçlı bar (ana menü) dar ekranda akışta kalır (iki kademe ~110px'i kaydırırken
+     ekranda tutmaz, içeriğin üstüne binmez); tek satıra sığdığı ≥1200px'te yapışkandır.
+   - Hiçbir öğe sarılıp satır taşırmaz: metinler min-width:0 + üç nokta ile kısalır. */
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  padding: env(safe-area-inset-top) var(--bar-inline) 0;
+  background: var(--bar-bg);
+  backdrop-filter: saturate(1.2) blur(12px);
+  -webkit-backdrop-filter: saturate(1.2) blur(12px);
+  border-bottom: 1px solid var(--line);
 }
 
-@media (min-width: 1024px) {
-  .home-head {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .home-head .who {
-    flex: none;
-    align-self: center;
-  }
-  /* Masaüstünde araçlar tek satırda kalır; Metodoloji alt satıra düşmez */
-  .home-head .toolbar {
-    flex: 0 1 auto;
-    min-width: 0;
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-  .home-head .tool-btn {
-    gap: 6px;
-    padding: 8px 12px;
-  }
+.appbar--tools {
+  position: relative;
 }
 
-@media (min-width: 1024px) and (max-width: 1199px) {
-  /* Dar masaüstünde sığmazsa tek satırda yatay kaydırılır, alta sarılmaz */
-  .home-head .toolbar {
-    overflow-x: auto;
-  }
+/* Bar ile ilk içerik arasında nefes payı */
+.appbar + .page__content {
+  padding-top: clamp(16px, 2.5vw, 24px);
 }
 
-.who {
-  display: flex;
+.appbar__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'brand who end'
+    'tools tools tools';
   align-items: center;
-  gap: 12px;
-  padding: 6px 18px 6px 6px;
+  /* Boş kalan sütun fazladan boşluk bırakmasın diye aralıklar öğe kenar payıyla verilir */
+  column-gap: 0;
+  min-height: 64px;
+}
+
+/* Marka: tıklanabilir Ana sayfa bağlantısı */
+.appbar__brand {
+  grid-area: brand;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: var(--tap);
+  padding-right: 4px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.appbar__logo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--sun);
+  border: 2px solid var(--sun-rim);
+  box-shadow: 0 3px 0 var(--sun-deep);
+  transform: rotate(-6deg);
+  transition: transform var(--t-med) var(--ease-spring);
+}
+
+.appbar__brand:hover .appbar__logo {
+  transform: rotate(0deg);
+}
+
+.appbar__name {
+  font-family: var(--font-kid);
+  font-weight: 800;
+  font-size: 1.05rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Aktif kişi rozeti: dar ekranda sağa yaslı, genişte markanın yanında ince ayraçla */
+.appbar__who {
+  grid-area: who;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: calc(100% - 12px);
+  min-height: 44px;
+  margin-left: 12px;
+  padding: 3px 10px 3px 3px;
   border: 1.5px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--surface);
   box-shadow: var(--shadow-1);
-  text-align: left;
-  align-self: flex-start;
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    border-color var(--t-fast),
+    transform var(--t-fast),
+    box-shadow var(--t-fast);
 }
 
-.who__avatar {
+.appbar__who:hover {
+  border-color: var(--brand-line);
+}
+
+.appbar__who:active {
+  transform: translateY(1px);
+  box-shadow: var(--shadow-press);
+}
+
+.appbar__avatar {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: var(--sand);
   box-shadow: inset 0 0 0 1.5px var(--line);
-  font-size: 34px;
+  font-size: 22px;
   line-height: 1;
 }
 
-.who__text {
+.appbar__who-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
 }
 
-.who__name {
+.appbar__who-name {
   font-family: var(--font-kid);
-  font-size: var(--fs-xl);
+  font-size: var(--fs-md);
   font-weight: 800;
-  line-height: 1.1;
-}
-
-.who__name,
-.who__meta {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.who__meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fs-sm);
+.appbar__who-meta {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appbar__who-chev {
+  flex: none;
   color: var(--muted);
 }
 
-/* Araç çubuğu: mobilde yatay kaydırılır, tablette sarılır */
-.toolbar {
+.appbar__end {
+  grid-area: end;
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  margin: 0 calc(var(--gutter) * -1);
-  padding: 2px var(--gutter) 6px;
-  scroll-snap-type: x proximity;
-}
-
-.toolbar::-webkit-scrollbar {
-  display: none;
-}
-
-@media (min-width: 768px) {
-  .toolbar {
-    flex-wrap: wrap;
-    overflow: visible;
-    margin: 0;
-    padding: 0;
-  }
-}
-
-.tool-btn {
-  flex: none;
-  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: var(--tap);
-  padding: 8px 16px;
+  gap: 6px;
+  margin-left: 12px;
+}
+
+/* Yetişkin araçları — 2. kademe: üstte ince ayraçlı hafif şerit.
+   Telefonda 3 sütunluk karo ızgara: altı araç da görünür, yatay taşma/kaydırma yok. */
+.appbar__tools {
+  grid-area: tools;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--line);
+}
+
+.appbar-tool {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 5px 6px;
   border: 1.5px solid var(--line);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
   background: var(--surface);
   color: var(--ink-2);
-  font-weight: 600;
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-  scroll-snap-align: start;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.15;
+  text-decoration: none;
   box-shadow: var(--shadow-1);
   transition:
+    background var(--t-fast),
     border-color var(--t-fast),
     color var(--t-fast),
-    box-shadow var(--t-fast),
-    transform var(--t-fast);
+    transform var(--t-fast),
+    box-shadow var(--t-fast);
 }
 
-.tool-btn svg {
+.appbar-tool svg {
+  flex: none;
   color: var(--brand);
 }
 
-.tool-btn:hover {
+.appbar-tool__label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appbar-tool:hover {
   border-color: var(--brand-line);
+  background: var(--brand-soft);
   color: var(--ink);
 }
 
-.tool-btn:active {
+.appbar-tool:active {
   transform: translateY(1px);
   box-shadow: var(--shadow-press);
+}
+
+/* Uç alandaki tekil araç (ör. kişi seçiminde Metodoloji): yatay, hafif hap */
+.appbar-tool--end {
+  flex-direction: row;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+}
+
+/* Çok dar telefon: marka adı iki satırlı logotip olur, kişi adı kısalır */
+@media (max-width: 400px) {
+  .appbar__who,
+  .appbar__end {
+    margin-left: 8px;
+  }
+  .appbar__who {
+    max-width: calc(100% - 8px);
+  }
+  .appbar__name {
+    white-space: normal;
+    max-width: 5.6em;
+    font-size: 0.95rem;
+  }
+  .appbar__who-name {
+    max-width: 9ch;
+  }
+  .appbar__who-chev {
+    display: none;
+  }
+}
+
+/* Tablet: kişi rozeti markanın yanına geçer, aralarında ince dikey ayraç */
+@media (min-width: 640px) {
+  .appbar__who {
+    justify-self: start;
+    position: relative;
+    margin-left: 29px;
+    max-width: calc(100% - 29px);
+  }
+  .appbar__who::before {
+    content: '';
+    position: absolute;
+    left: -16px;
+    top: 50%;
+    width: 1px;
+    height: 28px;
+    background: var(--line-strong);
+    transform: translateY(-50%);
+  }
+  .appbar-tool--end {
+    border-color: var(--line);
+  }
+}
+
+/* Geniş tablet ve üstü: araçlar tek satırlık hafif şerit (ikon + etiket yan yana) */
+@media (min-width: 720px) {
+  .appbar__tools {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 0 8px;
+    /* güvenlik payı: beklenmedik dar durumda sarılmak yerine şerit içinde kayar */
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .appbar__tools::-webkit-scrollbar {
+    display: none;
+  }
+  .appbar-tool {
+    flex: none;
+    flex-direction: row;
+    gap: 7px;
+    min-height: 40px;
+    padding: 6px 12px;
+    border-color: transparent;
+    border-radius: var(--r-pill);
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  .appbar-tool:active {
+    box-shadow: none;
+  }
+  .appbar-tool--end {
+    border-color: var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+  }
+}
+
+/* Geniş masaüstü: tek satır — solda marka + kişi, sağda araçlar. Bar yapışkan olur. */
+@media (min-width: 1200px) {
+  .appbar--tools {
+    position: sticky;
+  }
+  .appbar--tools .appbar__row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-areas: 'brand who tools';
+    min-height: 72px;
+  }
+  /* Sağa yaslama justify-content yerine ilk öğenin otomatik payıyla: beklenmedik taşmada
+     sol uçtaki araç kaydırılarak erişilebilir kalır */
+  .appbar--tools .appbar__tools > :first-child {
+    margin-left: auto;
+  }
+  .appbar--tools .appbar__tools {
+    min-width: 0;
+    margin-left: 20px;
+    padding: 0;
+    border-top: 0;
+  }
 }
 
 .filter {
@@ -2919,7 +3103,7 @@ svg {
 @media (min-width: 1024px) {
   .adult-panel {
     position: sticky;
-    top: 88px;
+    top: calc(var(--sticky-offset) + 16px);
   }
   .adult-panel__toggle {
     pointer-events: none;
@@ -3212,7 +3396,7 @@ svg {
   }
   .studio__panel {
     position: sticky;
-    top: 88px;
+    top: calc(var(--sticky-offset) + 16px);
   }
 }
 
@@ -3936,7 +4120,6 @@ svg {
 }
 
 .doc-section {
-  scroll-margin-top: 90px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -4167,16 +4350,13 @@ svg {
   flex-direction: column;
 }
 
-.landing section[id] {
-  scroll-margin-top: 84px;
-}
 
 /* ---- Üst bar ---- */
 .lp-bar {
   width: 100%;
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: 14px var(--gutter) 10px;
+  padding: calc(14px + env(safe-area-inset-top)) var(--gutter) 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
@@ -4264,15 +4444,16 @@ svg {
   .lp-bar {
     position: sticky;
     top: 0;
-    z-index: 20;
+    z-index: 30;
     max-width: none;
-    padding: 12px max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
+    min-height: 64px;
+    padding: calc(10px + env(safe-area-inset-top)) var(--bar-inline) 10px;
     grid-template-columns: auto 1fr auto;
     grid-template-areas: 'brand nav cta';
     gap: 24px;
-    background: rgba(250, 247, 242, 0.92);
-    backdrop-filter: saturate(1.2) blur(10px);
-    -webkit-backdrop-filter: saturate(1.2) blur(10px);
+    background: var(--bar-bg);
+    backdrop-filter: saturate(1.2) blur(12px);
+    -webkit-backdrop-filter: saturate(1.2) blur(12px);
     border-bottom: 1px solid var(--line);
   }
   .lp-bar__name {
@@ -4905,7 +5086,6 @@ svg {
 
 /* ---- İletişim (landing bölümü) ---- */
 .lp-contact {
-  scroll-margin-top: 84px;
   padding-top: 0;
 }
 
@@ -5143,33 +5323,6 @@ svg {
   border-top: 1px solid var(--line-strong);
   font-size: var(--fs-xs);
   color: var(--muted);
-}
-
-/* ---- Profil ekranındaki geri bağlantı ---- */
-.welcome-back {
-  width: 100%;
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: 12px var(--gutter) 0;
-}
-
-.welcome-back__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  color: var(--brand-deep);
-}
-
-.welcome-back__link:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
 }
 
 /* ==========================================================================
@@ -5414,7 +5567,7 @@ svg {
 /* ---------- Yazdırma ---------- */
 @media print {
   .topbar,
-  .toolbar,
+  .appbar,
   .tabs,
   .summary-actions,
   .update-bar,

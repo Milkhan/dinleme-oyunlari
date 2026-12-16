@@ -18,7 +18,7 @@ import type { ReactNode } from 'react';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
 import { ERBER_LABELS, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import type { ErberStage, Profile } from '@/types/game';
-import { formatDateTr } from '@/components/common';
+import { formatDateTr, useStickyOffset } from '@/components/common';
 import { ContactForm } from '@/components/ContactForm';
 
 const STAGES: ErberStage[] = ['detection', 'discrimination', 'identification', 'comprehension'];
@@ -86,10 +86,11 @@ export function LandingScreen(props: {
   const a = cfg.author;
   const resume = props.resumeProfile;
   const initials = initialsOf(a.fullName);
+  const barRef = useStickyOffset<HTMLElement>();
 
   return (
     <div className="landing">
-      <header className="lp-bar">
+      <header ref={barRef} className="lp-bar">
         <a className="lp-bar__brand" href="#ust" aria-label={`${cfg.appName} — sayfanın başı`}>
           <span className="lp-bar__logo" aria-hidden>
             <Ear size={22} strokeWidth={2.4} />

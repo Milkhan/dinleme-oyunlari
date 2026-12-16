@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import {
   applyHomeProgramToProfile,
@@ -8,8 +8,8 @@ import {
 } from '@/engine/storage';
 import { decodeHomeProgram } from '@/engine/homeProgram';
 import { loadVoiceSettings, saveVoiceSettings, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
-import { GAME_CATALOG } from '@/data/activities';
 import type { GameId, HomeProgram, Profile } from '@/types/game';
+import { guardRoute, parsePath, readNavState, routePath, type NavState, type Route } from '@/router';
 import { bumpProgramProgress } from '@/state/programProgress';
 import { applyPwaUpdate, dismissPwa, subscribePwa, type PwaState } from '@/state/pwa';
 import { Modal, Toast, cx, useToast, type RoundOutcome } from '@/components/common';
@@ -20,21 +20,11 @@ import { MemoryGame } from '@/components/MemoryGame';
 import { DinleVeYapGame } from '@/components/DinleVeYapGame';
 import { KategoriKesfetScreen, KesfetScreen } from '@/components/ExploreScreens';
 import { Ling6Screen } from '@/components/Ling6Screen';
-import { VoiceStudioScreen, type VoiceTab } from '@/components/VoiceStudioScreen';
+import { VoiceStudioScreen } from '@/components/VoiceStudioScreen';
 import { HomeProgramModal, ProgramPreview } from '@/components/HomeProgramModal';
 import { SummaryScreen } from '@/components/SummaryScreen';
 import { MethodologyScreen } from '@/components/MethodologyScreen';
 import { LandingScreen } from '@/components/LandingScreen';
-
-type Screen =
-  | { name: 'landing' }
-  | { name: 'profiles' }
-  | { name: 'home' }
-  | { name: 'game'; gameId: GameId }
-  | { name: 'ling6' }
-  | { name: 'voice'; tab: VoiceTab }
-  | { name: 'summary' }
-  | { name: 'method'; from: 'landing' | 'profiles' | 'home' };
 
 const ACTIVE_KEY = 'dbo_active_profile_v1';
 
@@ -63,10 +53,39 @@ function isStandaloneApp(): boolean {
   }
 }
 
-/** İlk ekran: paylaşılan program bağlantısı ve kurulu uygulama doğrudan uygulamaya, diğer her açılış tanıtım sayfasına */
-function initialScreen(activeId: string | null): Screen {
-  if (hasProgramHash() || isStandaloneApp()) return activeId ? { name: 'home' } : { name: 'profiles' };
-  return { name: 'landing' };
+/**
+ * İlk ekran adresten okunur (/oyunlar, /oyun/kalin, /ozet ...). Yenilemede aynı ekran açılır.
+ * Kök adres (/) paylaşılan program bağlantısıyla ya da kurulu uygulama olarak açıldıysa
+ * doğrudan oyun menüsüne gider; tanınmayan adres tanıtım sayfasına düşer.
+ */
+function initialRoute(): Route {
+  const parsed: Route = parsePath(window.location.pathname) ?? { name: 'landing' };
+  if (parsed.name === 'landing' && (hasProgramHash() || isStandaloneApp())) return { name: 'home' };
+  return parsed;
+}
+
+/** Adresteki #bölüme kaydırır (yapışkan bar payı CSS scroll-margin-top ile). Hedef yoksa false. */
+function scrollToHash(hash: string, smooth: boolean): boolean {
+  let id = hash.slice(1);
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // ham değer kullanılır
+  }
+  const el = id ? document.getElementById(id) : null;
+  if (!el) return false;
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  el.scrollIntoView({ behavior: smooth && !reduce ? 'smooth' : 'auto', block: 'start' });
+  return true;
+}
+
+function persistActiveId(id: string | null) {
+  try {
+    if (id) localStorage.setItem(ACTIVE_KEY, id);
+    else localStorage.removeItem(ACTIVE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 /** "Kaldığın yerden devam et" için son kullanılan kişi: kayıtlı etkin kişi, yoksa en son oynayan */
@@ -82,9 +101,17 @@ function pickResumeProfile(profiles: Profile[], activeId: string | null): Profil
 export default function App() {
   const [profiles, setProfilesState] = useState<Profile[]>(() => loadProfiles());
   const profilesRef = useRef(profiles);
-  const [activeId, setActiveIdState] = useState<string | null>(() => readActiveId(profilesRef.current));
+  // Açılış: adres + kayıtlı aktif kişi birlikte çözülür (kişi yoksa ilk kayıtlı kişi seçilir)
+  const [boot] = useState(() => {
+    const stored = readActiveId(profilesRef.current);
+    const g = guardRoute(initialRoute(), profilesRef.current, stored);
+    if (g.activeId && g.activeId !== stored) persistActiveId(g.activeId);
+    return g;
+  });
+  const [activeId, setActiveIdState] = useState<string | null>(boot.activeId);
   const activeIdRef = useRef(activeId);
-  const [screen, setScreen] = useState<Screen>(() => initialScreen(activeIdRef.current));
+  const [route, setRoute] = useState<Route>(boot.route);
+  const routeRef = useRef(route);
   const [voice, setVoice] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [programOpen, setProgramOpen] = useState(false);
   const [pendingProgram, setPendingProgram] = useState<HomeProgram | null>(null);
@@ -111,13 +138,138 @@ export default function App() {
   const setActiveId = useCallback((id: string | null) => {
     activeIdRef.current = id;
     setActiveIdState(id);
+    persistActiveId(id);
+  }, []);
+
+  /* ----------------------------- Adres yönlendirme ----------------------------- */
+
+  /** Ekranı değiştirir ve adres çubuğunu günceller (geçmişe ekler ya da yerine yazar). */
+  const navigate = useCallback(
+    (to: Route, opts?: { replace?: boolean }) => {
+      const g = guardRoute(to, profilesRef.current, activeIdRef.current);
+      if (g.activeId !== activeIdRef.current) setActiveId(g.activeId);
+      const path = routePath(g.route);
+      const samePath = path === window.location.pathname;
+      if (!samePath) stopAllAudio();
+      const cur = readNavState();
+      try {
+        if (opts?.replace || samePath) {
+          const st: NavState = { dbo: 1, idx: cur?.idx ?? 0, prev: cur?.prev ?? null };
+          window.history.replaceState(st, '', path + (samePath ? window.location.search : ''));
+        } else {
+          const st: NavState = { dbo: 1, idx: (cur?.idx ?? 0) + 1, prev: window.location.pathname };
+          window.history.pushState(st, '', path);
+        }
+      } catch {
+        // geçmiş API'si kullanılamıyorsa yalnız ekran değişir
+      }
+      routeRef.current = g.route;
+      setRoute(g.route);
+    },
+    [setActiveId]
+  );
+
+  /**
+   * Uygulama içi "geri" düğmesi: bir önceki kayıt hedef ekransa tarayıcı geçmişinde geri gider
+   * (Geri/İleri tuşlarıyla tutarlı kalır); değilse hedefe yeni kayıtla gider.
+   */
+  const goBackTo = useCallback(
+    (target: Route) => {
+      const st = readNavState();
+      const g = guardRoute(target, profilesRef.current, activeIdRef.current);
+      if (st && st.idx > 0 && st.prev === routePath(g.route)) {
+        stopAllAudio();
+        window.history.back();
+      } else {
+        navigate(g.route);
+      }
+    },
+    [navigate]
+  );
+
+  /** Uygulama içinden gelindiyse bir önceki ekrana döner; adres doğrudan açıldıysa yedek ekrana gider. */
+  const goBack = useCallback(
+    (fallback: Route) => {
+      const st = readNavState();
+      if (st && st.idx > 0 && st.prev) {
+        stopAllAudio();
+        window.history.back();
+      } else {
+        navigate(fallback);
+      }
+    },
+    [navigate]
+  );
+
+  // İlk açılışta adresi çözülmüş ekranla eşitle (ör. /oyun/xyz → /oyunlar); #program= korunur
+  useLayoutEffect(() => {
+    // Ekran değişiminde kaydırmayı uygulama yönetir (yeni ekran başta, #bölüm varsa bölümde)
     try {
-      if (id) localStorage.setItem(ACTIVE_KEY, id);
-      else localStorage.removeItem(ACTIVE_KEY);
+      if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
     } catch {
       // ignore
     }
+    const path = routePath(routeRef.current);
+    const cur = readNavState();
+    const st: NavState = cur ?? { dbo: 1, idx: 0, prev: null };
+    if (!cur || window.location.pathname !== path) {
+      try {
+        window.history.replaceState(st, '', path + window.location.search + window.location.hash);
+      } catch {
+        // ignore
+      }
+    }
   }, []);
+
+  /*
+   * Sayfa içi bölüm bağlantıları (#ozellikler, #iletisim, Metodoloji içindekiler):
+   * geçmişe yeni kayıt eklemeden kaydırılır; böylece Geri tuşu ve uygulamadaki geri düğmesi
+   * bir önceki EKRANA döner. Hedefin yapışkan barın altında kalmaması CSS'teki
+   * scroll-margin-top (ölçülen bar yüksekliği + pay) ile sağlanır.
+   */
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (!a) return;
+      const hash = a.getAttribute('href') ?? '';
+      if (hash.length < 2 || hash.startsWith('#program=')) return;
+      if (!scrollToHash(hash, true)) return;
+      e.preventDefault();
+      try {
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
+      } catch {
+        // ignore
+      }
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, []);
+
+  // Tarayıcı Geri/İleri
+  useEffect(() => {
+    const onPop = () => {
+      const parsed = parsePath(window.location.pathname) ?? { name: 'landing' as const };
+      const g = guardRoute(parsed, profilesRef.current, activeIdRef.current);
+      if (g.activeId !== activeIdRef.current) setActiveId(g.activeId);
+      const path = routePath(g.route);
+      if (path !== window.location.pathname) {
+        try {
+          window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash);
+        } catch {
+          // ignore
+        }
+      }
+      if (path !== routePath(routeRef.current)) {
+        stopAllAudio();
+        setProgramOpen(false);
+        routeRef.current = g.route;
+        setRoute(g.route);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [setActiveId]);
 
   const updateProfileById = useCallback(
     (id: string, fn: (p: Profile) => Profile) => {
@@ -160,12 +312,13 @@ export default function App() {
         setPendingProgram(prog);
         setPendingTarget(activeIdRef.current ?? profilesRef.current[0]?.id ?? null);
         // Tanıtım sayfası açıkken gelen program bağlantısı uygulamanın içe aktarma akışına geçer
-        setScreen((s) => (s.name === 'landing' ? { name: 'profiles' } : s));
+        if (routeRef.current.name === 'landing') navigate({ name: 'home' }, { replace: true });
       } catch {
         showToast('Ev programı linki çözülemedi.', 3600);
       }
       try {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        // Yalnız #program= kısmı silinir; geçmiş kaydı (adım/önceki yol) korunur
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
       } catch {
         // ignore
       }
@@ -178,38 +331,55 @@ export default function App() {
 
   useEffect(() => subscribePwa(setPwa), []);
 
+  // Ekran (adres yolu) değişince sayfa başına dönülür; adreste #bölüm varsa (ör. /#iletisim
+  // ile açılış ya da Geri ile dönüş) içerik çizildikten sonra o bölüme gidilir.
+  const currentPath = routePath(route);
   useEffect(() => {
+    const h = window.location.hash;
+    if (h.length > 1 && !h.startsWith('#program=')) {
+      const raf = requestAnimationFrame(() => {
+        if (!scrollToHash(h, false)) window.scrollTo({ top: 0 });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
     window.scrollTo({ top: 0 });
-  }, [screen]);
+    return undefined;
+  }, [currentPath]);
 
   /* ----------------------------- Gezinme ----------------------------- */
 
-  const profile = profiles.find((p) => p.id === activeId) ?? null;
+  // Çizilen ekran her zaman koşulları sağlanmış ekrandır (kişi seçili, oyun yaşa uygun)
+  const guarded = guardRoute(route, profiles, activeId);
+  const view = guarded.route;
+  const profile = profiles.find((p) => p.id === guarded.activeId) ?? null;
 
-  const goHome = useCallback(() => {
-    stopAllAudio();
-    setScreen({ name: 'home' });
-  }, []);
+  // Güvenlik ağı: kişi silinir ya da yaş grubu değişirse adres ve kayıtlı kişi düzeltilir
+  useEffect(() => {
+    const g = guardRoute(route, profiles, activeId);
+    if (g.activeId !== activeId || routePath(g.route) !== routePath(route)) navigate(g.route, { replace: true });
+  }, [route, profiles, activeId, navigate]);
+
+  const goHome = useCallback(() => goBackTo({ name: 'home' }), [goBackTo]);
 
   const onTool = (tool: MenuTool) => {
     switch (tool) {
       case 'ling6':
-        setScreen({ name: 'ling6' });
+        navigate({ name: 'ling6' });
         break;
       case 'voice':
-        setScreen({ name: 'voice', tab: 'ayar' });
+        navigate({ name: 'voice', tab: 'ayar' });
         break;
       case 'studio':
-        setScreen({ name: 'voice', tab: 'studyo' });
+        navigate({ name: 'voice', tab: 'studyo' });
         break;
       case 'program':
         setProgramOpen(true);
         break;
       case 'summary':
-        setScreen({ name: 'summary' });
+        navigate({ name: 'summary' });
         break;
       case 'method':
-        setScreen({ name: 'method', from: 'home' });
+        navigate({ name: 'method' });
         break;
     }
   };
@@ -217,7 +387,7 @@ export default function App() {
   const applyProgram = (profileId: string, program: HomeProgram) => {
     updateProfileById(profileId, (p) => applyHomeProgramToProfile(p, program));
     setActiveId(profileId);
-    setScreen({ name: 'home' });
+    navigate({ name: 'home' });
     showToast(`“${program.title}” programı yüklendi`);
   };
 
@@ -234,33 +404,31 @@ export default function App() {
 
   let content: ReactNode = null;
 
-  if (screen.name === 'landing') {
+  if (view.name === 'landing') {
     content = (
       <LandingScreen
         resumeProfile={pickResumeProfile(profiles, activeId)}
-        onOpenApp={() => setScreen({ name: 'profiles' })}
+        onOpenApp={() => navigate({ name: 'profiles' })}
         onResume={(id) => {
           setActiveId(id);
-          setScreen({ name: 'home' });
+          navigate({ name: 'home' });
         }}
-        onOpenMethodology={() => setScreen({ name: 'method', from: 'landing' })}
+        onOpenMethodology={() => navigate({ name: 'method' })}
       />
     );
-  } else if (screen.name === 'method') {
-    const back: Screen =
-      screen.from === 'landing' ? { name: 'landing' } : screen.from === 'home' && profile ? { name: 'home' } : { name: 'profiles' };
-    content = <MethodologyScreen onBack={() => setScreen(back)} />;
-  } else if (screen.name === 'voice') {
+  } else if (view.name === 'method') {
+    content = <MethodologyScreen onBack={() => goBack({ name: 'landing' })} />;
+  } else if (view.name === 'voice') {
     content = (
       <VoiceStudioScreen
-        key={screen.tab}
         settings={voice}
         onChange={changeVoice}
-        initialTab={screen.tab}
-        onBack={() => setScreen(profile ? { name: 'home' } : { name: 'profiles' })}
+        tab={view.tab}
+        onTabChange={(tab) => navigate({ name: 'voice', tab }, { replace: true })}
+        onBack={() => goBackTo(profile ? { name: 'home' } : { name: 'profiles' })}
       />
     );
-  } else if (screen.name === 'profiles' || !profile) {
+  } else if (view.name === 'profiles' || !profile) {
     content = (
       <ProfileScreen
         profiles={profiles}
@@ -268,7 +436,7 @@ export default function App() {
         pendingProgramTitle={profiles.length === 0 ? pendingProgram?.title ?? null : null}
         onSelect={(id) => {
           setActiveId(id);
-          setScreen({ name: 'home' });
+          navigate({ name: 'home' });
         }}
         onCreate={(p) => {
           commit([...profilesRef.current, p]);
@@ -276,7 +444,7 @@ export default function App() {
             setPendingTarget(p.id);
           } else {
             setActiveId(p.id);
-            setScreen({ name: 'home' });
+            navigate({ name: 'home' });
           }
         }}
         onUpdate={(p) => updateProfileById(p.id, () => p)}
@@ -289,32 +457,28 @@ export default function App() {
           for (const p of list) byId.set(p.id, p);
           commit(Array.from(byId.values()));
         }}
-        onOpenMethodology={() => setScreen({ name: 'method', from: 'profiles' })}
-        onBackToLanding={() => setScreen({ name: 'landing' })}
+        onOpenMethodology={() => navigate({ name: 'method' })}
+        onBackToLanding={() => navigate({ name: 'landing' })}
       />
     );
-  } else if (screen.name === 'home') {
+  } else if (view.name === 'home') {
     content = (
       <HomeMenu
         profile={profile}
-        onPlay={(gameId) => setScreen({ name: 'game', gameId })}
+        onPlay={(gameId) => navigate({ name: 'game', gameId })}
         onTool={onTool}
-        onSwitchProfile={() => setScreen({ name: 'profiles' })}
-        onBackToLanding={() => setScreen({ name: 'landing' })}
+        onSwitchProfile={() => navigate({ name: 'profiles' })}
+        onBackToLanding={() => navigate({ name: 'landing' })}
       />
     );
-  } else if (screen.name === 'ling6') {
+  } else if (view.name === 'ling6') {
     content = <Ling6Screen profile={profile} onBack={goHome} onUpdateProfile={updateActive} />;
-  } else if (screen.name === 'summary') {
+  } else if (view.name === 'summary') {
     content = <SummaryScreen profile={profile} onBack={goHome} />;
-  } else if (screen.name === 'game') {
-    const gameId = screen.gameId;
+  } else if (view.name === 'game') {
+    const gameId = view.gameId;
     const bridge = { profile, onBack: goHome, onRecord: recordRound, onUpdateProfile: updateActive };
-    if (!GAME_CATALOG[gameId].ageGroups.includes(profile.ageGroup)) {
-      content = (
-        <HomeMenu profile={profile} onPlay={(id) => setScreen({ name: 'game', gameId: id })} onTool={onTool} onSwitchProfile={() => setScreen({ name: 'profiles' })} onBackToLanding={() => setScreen({ name: 'landing' })} />
-      );
-    } else if (gameId === 'kesfet') {
+    if (gameId === 'kesfet') {
       content = <KesfetScreen key={gameId} voice={voice} onBack={goHome} />;
     } else if (gameId === 'ktgt') {
       content = <KategoriKesfetScreen key={gameId} profile={profile} voice={voice} onBack={goHome} onUpdateProfile={updateActive} />;
@@ -328,7 +492,7 @@ export default function App() {
   }
 
   return (
-    <div className={cx('app', screen.name === 'game' && 'app--game')}>
+    <div className={cx('app', view.name === 'game' && 'app--game')}>
       {content}
 
       {programOpen && profile ? (

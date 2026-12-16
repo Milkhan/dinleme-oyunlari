@@ -77,7 +77,8 @@ export function HomeProgramModal(props: {
 
   const shareUrl = useMemo(() => {
     if (!program) return '';
-    const base = `${window.location.origin}${window.location.pathname}`;
+    // Paylaşım bağlantısı hangi ekrandan üretilirse üretilsin kök adrese işaret eder
+    const base = `${window.location.origin}/`;
     return buildHomeProgramShareUrl(base, program);
   }, [program]);
 

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, ClipboardCheck, FileText, Home, Mic, QrCode, SlidersHorizontal, Users } from 'lucide-react';
+import { BookOpen, ClipboardCheck, FileText, Mic, QrCode, SlidersHorizontal } from 'lucide-react';
 import { ERBER_LABELS, GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import type { ErberStage, GameId, Profile } from '@/types/game';
 import { loadProgramProgress, type ProgramProgress } from '@/state/programProgress';
+import { routePath } from '@/router';
 import { ErberTags, StarProgress, cx } from '@/components/common';
+import { AppBar, AppBarTool } from '@/components/AppBar';
 
 type ErberFilter = 'all' | ErberStage;
 
@@ -16,6 +18,16 @@ const FILTERS: Array<{ value: ErberFilter; label: string }> = [
 ];
 
 export type MenuTool = 'ling6' | 'voice' | 'studio' | 'program' | 'summary' | 'method';
+
+/** Yetişkin araçları: kısa etiket barda, tam ad ipucunda. Yolu olan araç gerçek bağlantıdır. */
+const TOOLS: Array<{ id: MenuTool; label: string; title: string; href?: string; icon: typeof Mic }> = [
+  { id: 'ling6', label: 'Ling-6', title: 'Ling-6 ses kontrolü', href: routePath({ name: 'ling6' }), icon: ClipboardCheck },
+  { id: 'voice', label: 'Ses ayarı', title: 'Ses ayarı', href: routePath({ name: 'voice', tab: 'ayar' }), icon: SlidersHorizontal },
+  { id: 'studio', label: 'Stüdyo', title: 'Kayıt stüdyosu', href: routePath({ name: 'voice', tab: 'studyo' }), icon: Mic },
+  { id: 'program', label: 'QR program', title: 'Ev programı (QR ile paylaş)', icon: QrCode },
+  { id: 'summary', label: 'Özet', title: 'Ev çalışma özeti', href: routePath({ name: 'summary' }), icon: FileText },
+  { id: 'method', label: 'Metodoloji', title: 'Metodoloji & Geliştirici', href: routePath({ name: 'method' }), icon: BookOpen },
+];
 
 export function HomeMenu(props: {
   profile: Profile;
@@ -36,42 +48,23 @@ export function HomeMenu(props: {
     [program, profile]
   );
 
-  const tools: Array<{ id: MenuTool; label: string; icon: typeof Mic }> = [
-    { id: 'ling6', label: 'Ling-6 kontrolü', icon: ClipboardCheck },
-    { id: 'voice', label: 'Ses ayarı', icon: SlidersHorizontal },
-    { id: 'studio', label: 'Kayıt stüdyosu', icon: Mic },
-    { id: 'program', label: 'Ev programı (QR)', icon: QrCode },
-    { id: 'summary', label: 'Ev çalışma özeti', icon: FileText },
-    { id: 'method', label: 'Metodoloji', icon: BookOpen },
-  ];
-
   return (
     <div className="page page--home">
-      <header className="home-head">
-        <button type="button" className="who" onClick={props.onSwitchProfile} aria-label="Kişi değiştir">
-          <span className="who__avatar" aria-hidden>
-            {profile.avatar}
-          </span>
-          <span className="who__text">
-            <span className="who__name">{profile.name}</span>
-            <span className="who__meta">
-              {profile.ageGroup} yaş · <Users size={14} aria-hidden /> değiştir
-            </span>
-          </span>
-        </button>
-        <nav className="toolbar" aria-label="Yetişkin araçları">
-          <button type="button" className="tool-btn" onClick={props.onBackToLanding}>
-            <Home size={20} aria-hidden />
-            <span>Ana sayfa</span>
-          </button>
-          {tools.map((t) => (
-            <button key={t.id} type="button" className="tool-btn" onClick={() => props.onTool(t.id)}>
-              <t.icon size={20} aria-hidden />
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </nav>
-      </header>
+      <AppBar
+        onHome={props.onBackToLanding}
+        profile={profile}
+        onSwitchProfile={props.onSwitchProfile}
+        tools={TOOLS.map((t) => (
+          <AppBarTool
+            key={t.id}
+            label={t.label}
+            title={t.title}
+            href={t.href}
+            icon={<t.icon size={18} strokeWidth={2.2} aria-hidden />}
+            onClick={() => props.onTool(t.id)}
+          />
+        ))}
+      />
 
       <div className="page__content">
         {profile.ageGroup === '0-3' ? (

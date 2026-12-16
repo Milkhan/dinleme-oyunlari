@@ -30,8 +30,9 @@ import {
 import { buildStudioWordGroups, normalizeSpeechKey } from '@/data/studioWords';
 import { syllabifyTurkish } from '@/engine/syllabify';
 import { ScreenHeader, cx, downloadBlob, useToast, Toast } from '@/components/common';
+import type { VoiceTab } from '@/router';
 
-export type VoiceTab = 'ayar' | 'studyo';
+export type { VoiceTab };
 
 const MAX_RECORD_MS = 4000;
 
@@ -51,9 +52,11 @@ export function VoiceStudioScreen(props: {
   settings: VoiceSettings;
   onChange: (next: VoiceSettings) => void;
   onBack: () => void;
-  initialTab?: VoiceTab;
+  /** Etkin sekme adresten gelir (/ses-ayari, /kayit-studyosu) */
+  tab: VoiceTab;
+  onTabChange: (tab: VoiceTab) => void;
 }) {
-  const [tab, setTab] = useState<VoiceTab>(props.initialTab ?? 'ayar');
+  const { tab, onTabChange: setTab } = props;
   const [toast, showToast] = useToast();
 
   return (

@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   Check,
   Download,
-  Ear,
   Pencil,
   Plus,
   ShieldCheck,
@@ -25,7 +23,9 @@ import {
 import { getAudioContext, playSuccessChime, speakText, type VoiceSettings } from '@/audio/audioEngine';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
 import type { AgeGroup, DeviceSide, DeviceType, Profile } from '@/types/game';
+import { linkProps } from '@/router';
 import { ChipGroup, Modal, Toast, cx, downloadBlob, formatDateTr, useToast } from '@/components/common';
+import { AppBar } from '@/components/AppBar';
 
 export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   none: 'Belirtilmedi / yok',
@@ -77,7 +77,7 @@ export function ProfileScreen(props: {
   onDelete: (id: string) => void;
   onImport: (profiles: Profile[]) => void;
   onOpenMethodology: () => void;
-  onBackToLanding?: () => void;
+  onBackToLanding: () => void;
 }) {
   const [editing, setEditing] = useState<Profile | 'new' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -145,27 +145,19 @@ export function ProfileScreen(props: {
 
   return (
     <div className="page page--welcome">
-      {props.onBackToLanding ? (
-        <div className="welcome-back">
-          <button type="button" className="welcome-back__link" onClick={props.onBackToLanding}>
-            <ArrowLeft size={16} aria-hidden /> Tanıtım sayfasına dön
-          </button>
-        </div>
-      ) : null}
-      <header className="welcome">
-        <div className="welcome__brand">
-          <span className="welcome__logo" aria-hidden>
-            <Ear size={30} strokeWidth={2.4} />
-          </span>
-          <div>
-            <h1 className="welcome__title">{CLINICIAN_CONFIG.appName}</h1>
-            <p className="welcome__subtitle">{CLINICIAN_CONFIG.appSubtitle}</p>
-          </div>
-        </div>
-        <button type="button" className="btn btn--ghost btn--sm" onClick={props.onOpenMethodology}>
-          <BookOpen size={18} aria-hidden /> Metodoloji & Geliştirici
-        </button>
-      </header>
+      <AppBar
+        onHome={props.onBackToLanding}
+        end={
+          <a className="appbar-tool appbar-tool--end" title="Metodoloji & Geliştirici" {...linkProps('/metodoloji', props.onOpenMethodology)}>
+            <BookOpen size={18} strokeWidth={2.2} aria-hidden />
+            <span className="appbar-tool__label">Metodoloji</span>
+          </a>
+        }
+      />
+      <div className="welcome">
+        <h1 className="welcome__title">Hoş geldiniz</h1>
+        <p className="welcome__subtitle">{CLINICIAN_CONFIG.appSubtitle}</p>
+      </div>
 
       <div className="page__content">
         {props.pendingProgramTitle ? (
