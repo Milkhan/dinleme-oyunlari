@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   Check,
   Download,
@@ -76,6 +77,7 @@ export function ProfileScreen(props: {
   onDelete: (id: string) => void;
   onImport: (profiles: Profile[]) => void;
   onOpenMethodology: () => void;
+  onBackToLanding?: () => void;
 }) {
   const [editing, setEditing] = useState<Profile | 'new' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -144,6 +146,13 @@ export function ProfileScreen(props: {
 
   return (
     <div className="page page--welcome">
+      {props.onBackToLanding ? (
+        <div className="welcome-back">
+          <button type="button" className="welcome-back__link" onClick={props.onBackToLanding}>
+            <ArrowLeft size={16} aria-hidden /> Tanıtım sayfasına dön
+          </button>
+        </div>
+      ) : null}
       <header className="welcome">
         <div className="welcome__brand">
           <span className="welcome__logo" aria-hidden>

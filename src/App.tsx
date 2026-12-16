@@ -24,15 +24,17 @@ import { VoiceStudioScreen, type VoiceTab } from '@/components/VoiceStudioScreen
 import { HomeProgramModal, ProgramPreview } from '@/components/HomeProgramModal';
 import { SummaryScreen } from '@/components/SummaryScreen';
 import { MethodologyScreen } from '@/components/MethodologyScreen';
+import { LandingScreen } from '@/components/LandingScreen';
 
 type Screen =
+  | { name: 'landing' }
   | { name: 'profiles' }
   | { name: 'home' }
   | { name: 'game'; gameId: GameId }
   | { name: 'ling6' }
   | { name: 'voice'; tab: VoiceTab }
   | { name: 'summary' }
-  | { name: 'method'; from: 'profiles' | 'home' };
+  | { name: 'method'; from: 'landing' | 'profiles' | 'home' };
 
 const ACTIVE_KEY = 'dbo_active_profile_v1';
 
@@ -45,12 +47,44 @@ function readActiveId(profiles: Profile[]): string | null {
   }
 }
 
+function hasProgramHash(): boolean {
+  return typeof window !== 'undefined' && window.location.hash.startsWith('#program=');
+}
+
+/** Ana ekrana eklenmiş (kurulu) uygulama olarak mı açıldı? */
+function isStandaloneApp(): boolean {
+  try {
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** İlk ekran: paylaşılan program bağlantısı ve kurulu uygulama doğrudan uygulamaya, diğer her açılış tanıtım sayfasına */
+function initialScreen(activeId: string | null): Screen {
+  if (hasProgramHash() || isStandaloneApp()) return activeId ? { name: 'home' } : { name: 'profiles' };
+  return { name: 'landing' };
+}
+
+/** "Kaldığın yerden devam et" için son kullanılan kişi: kayıtlı etkin kişi, yoksa en son oynayan */
+function pickResumeProfile(profiles: Profile[], activeId: string | null): Profile | null {
+  if (profiles.length === 0) return null;
+  const active = activeId ? profiles.find((p) => p.id === activeId) : undefined;
+  if (active) return active;
+  const played = profiles.filter((p) => p.lastPlayedAt);
+  if (played.length === 0) return null;
+  return played.reduce((best, p) => ((p.lastPlayedAt ?? '') > (best.lastPlayedAt ?? '') ? p : best));
+}
+
 export default function App() {
   const [profiles, setProfilesState] = useState<Profile[]>(() => loadProfiles());
   const profilesRef = useRef(profiles);
   const [activeId, setActiveIdState] = useState<string | null>(() => readActiveId(profilesRef.current));
   const activeIdRef = useRef(activeId);
-  const [screen, setScreen] = useState<Screen>(() => (activeIdRef.current ? { name: 'home' } : { name: 'profiles' }));
+  const [screen, setScreen] = useState<Screen>(() => initialScreen(activeIdRef.current));
   const [voice, setVoice] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [programOpen, setProgramOpen] = useState(false);
   const [pendingProgram, setPendingProgram] = useState<HomeProgram | null>(null);
@@ -125,6 +159,8 @@ export default function App() {
         const prog = decodeHomeProgram(h);
         setPendingProgram(prog);
         setPendingTarget(activeIdRef.current ?? profilesRef.current[0]?.id ?? null);
+        // Tanıtım sayfası açıkken gelen program bağlantısı uygulamanın içe aktarma akışına geçer
+        setScreen((s) => (s.name === 'landing' ? { name: 'profiles' } : s));
       } catch {
         showToast('Ev programı linki çözülemedi.', 3600);
       }
@@ -198,10 +234,22 @@ export default function App() {
 
   let content: ReactNode = null;
 
-  if (screen.name === 'method') {
+  if (screen.name === 'landing') {
     content = (
-      <MethodologyScreen onBack={() => setScreen(screen.from === 'home' && profile ? { name: 'home' } : { name: 'profiles' })} />
+      <LandingScreen
+        resumeProfile={pickResumeProfile(profiles, activeId)}
+        onOpenApp={() => setScreen({ name: 'profiles' })}
+        onResume={(id) => {
+          setActiveId(id);
+          setScreen({ name: 'home' });
+        }}
+        onOpenMethodology={() => setScreen({ name: 'method', from: 'landing' })}
+      />
     );
+  } else if (screen.name === 'method') {
+    const back: Screen =
+      screen.from === 'landing' ? { name: 'landing' } : screen.from === 'home' && profile ? { name: 'home' } : { name: 'profiles' };
+    content = <MethodologyScreen onBack={() => setScreen(back)} />;
   } else if (screen.name === 'voice') {
     content = (
       <VoiceStudioScreen
@@ -242,6 +290,7 @@ export default function App() {
           commit(Array.from(byId.values()));
         }}
         onOpenMethodology={() => setScreen({ name: 'method', from: 'profiles' })}
+        onBackToLanding={() => setScreen({ name: 'landing' })}
       />
     );
   } else if (screen.name === 'home') {

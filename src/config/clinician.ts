@@ -23,6 +23,8 @@ export interface ClinicianConfig {
     university: string;
     bio: string;
     authorshipNote: string;
+    /** Vitrin fotoğrafı (ör. '/odyolog.jpg'); boşsa ad-soyadın baş harfleri gösterilir */
+    photoUrl?: string;
     email: string;
     linkedinUrl: string;
     cvUrl?: string;
@@ -56,6 +58,7 @@ export const CLINICIAN_CONFIG: ClinicianConfig = {
     bio: '0–6 yaş işitsel gelişim ve ev tabanlı dinleme materyalleri üzerine çalışan odyolog. Bu platform, ailelerin ve uzmanların ev ortamında Türkçe fonolojiye uygun, yapılandırılmış dinleme çalışmaları yapabilmesi için tasarlanmıştır.',
     authorshipNote:
       'Klinik tasarım, Türkçe fonolojik içerik ve pedagojik kararlar geliştirici odyoloğa aittir; yazılım geliştirme yapay zekâ destekli olarak yürütülmüştür.',
+    photoUrl: '',
     email: 'odyolog@ornek.com',
     linkedinUrl: 'https://www.linkedin.com',
     cvUrl: '',

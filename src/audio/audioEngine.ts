@@ -2,7 +2,65 @@ import { normalizeSpeechKey } from '@/data/studioWords';
 import { syllabifyTurkish } from '@/engine/syllabify';
 import { getVoiceClip } from '@/audio/voiceStore';
 
-export type SpeechSource = 'recorded' | 'tts-demo';
+export type SpeechSource = 'recorded' | 'gemini-pack' | 'tts-demo';
+
+let staticManifestPromise: Promise<Record<string, string>> | null = null;
+const staticBufferCache = new Map<string, AudioBuffer>();
+
+async function loadStaticAudioManifest(): Promise<Record<string, string>> {
+  if (!staticManifestPromise) {
+    staticManifestPromise = fetch('/audio/tr/manifest.json')
+      .then((res) => (res.ok ? res.json() : { clips: {} }))
+      .then((data: { clips?: Record<string, string> }) => data.clips ?? {})
+      .catch(() => ({}));
+  }
+  return staticManifestPromise;
+}
+
+async function fetchStaticBuffer(url: string): Promise<AudioBuffer | null> {
+  const cached = staticBufferCache.get(url);
+  if (cached) return cached;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    const ctx = getAudioContext();
+    const buf = await ctx.decodeAudioData(arr);
+    staticBufferCache.set(url, buf);
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+async function playStaticPackSequence(keys: string[]): Promise<boolean> {
+  const manifest = await loadStaticAudioManifest();
+  const urls: string[] = [];
+  for (const k of keys) {
+    const u = manifest[k];
+    if (!u) return false;
+    urls.push(u);
+  }
+  const buffers: AudioBuffer[] = [];
+  for (const u of urls) {
+    const b = await fetchStaticBuffer(u);
+    if (!b) return false;
+    buffers.push(b);
+  }
+
+  const ctx = getAudioContext();
+  let offset = ctx.currentTime + 0.02;
+  for (const buf of buffers) {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    activeNodes.add(src);
+    src.onended = () => activeNodes.delete(src);
+    src.start(offset);
+    offset += buf.duration + 0.06;
+  }
+  return true;
+}
 
 export interface VoiceSettings {
   voiceName: string;
@@ -348,7 +406,19 @@ export async function speakText(
     }
   }
 
-  // Fallback: Tarayıcı Web Speech API
+  // 2. Katman: Ön-üretilmiş Statik Gemini Türkçe Ses Paketi (public/audio/tr/)
+  const fullKey = normalizeSpeechKey(text);
+  if (!settings.syllabify && !settings.overrides[text]) {
+    if (await playStaticPackSequence([fullKey])) {
+      return 'gemini-pack';
+    }
+    const tokens = fullKey.split(' ').filter(Boolean);
+    if (tokens.length > 1 && (await playStaticPackSequence(tokens))) {
+      return 'gemini-pack';
+    }
+  }
+
+  // 3. Katman Fallback: Tarayıcı Web Speech API
   try {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();

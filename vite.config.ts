@@ -13,8 +13,8 @@ export default defineConfig({
         name: 'Dinleme Becerisi Oyunları',
         short_name: 'Dinleme Oyunları',
         description: '0–6 yaş çocuklar için Türkçe ev ortamı dinleme oyunları',
-        theme_color: '#1E3A5F',
-        background_color: '#F7F9FC',
+        theme_color: '#1E5E55',
+        background_color: '#FAF7F2',
         display: 'standalone',
         lang: 'tr',
         orientation: 'any',
@@ -29,7 +29,20 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2,json}'],
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /\/audio\/tr\/.*\.mp3$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'turkish-audio-pack-v1',
+              expiration: {
+                maxEntries: 400,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
+        ],
       }
     })
   ],
