@@ -4148,23 +4148,6 @@ svg {
   box-shadow: 0 2px 0 var(--brand-line);
 }
 
-.authorship {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 14px 16px;
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  border: 1px dashed var(--line-strong);
-  font-size: var(--fs-sm);
-}
-
-.authorship svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--brand);
-}
-
 /* ==========================================================================
    17b. Tanıtım (landing) sayfası — odyolog vitrini
    Aynı kağıt/petrol/bal dili; editoryal sakinlik: ince çizgiler, az rozet,
@@ -4242,6 +4225,14 @@ svg {
   gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+  /* 4 bağlantı dar ekrana sığmazsa yatay kaydırılır */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.lp-bar__nav::-webkit-scrollbar {
+  display: none;
 }
 
 .lp-bar__nav a {
@@ -4908,18 +4899,199 @@ svg {
   margin-top: 4px;
 }
 
-.lp-author__note {
-  margin-top: 6px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  border: 1px dashed var(--line-strong);
-  background: var(--surface-2);
-  font-size: var(--fs-sm);
+.lp-practice {
+  align-items: flex-start;
+}
+
+/* ---- İletişim (landing bölümü) ---- */
+.lp-contact {
+  scroll-margin-top: 84px;
+  padding-top: 0;
+}
+
+/* ==========================================================================
+   17c. İletişim formu (ContactForm) — landing + metodoloji
+   Kart kendi genişliğine göre (container query) tek / iki sütun olur;
+   böylece 860px'lik metodoloji sütununda da, 1180px landing'de de dengeli.
+   ========================================================================== */
+.contact {
+  container-type: inline-size;
+  width: 100%;
+}
+
+.contact__card {
+  display: grid;
+  gap: clamp(18px, 3vw, 28px);
+  padding: clamp(18px, 3vw, 32px);
+  border-radius: var(--r-xl);
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.contact--flat .contact__card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@container (min-width: 720px) {
+  .contact__card {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
+    align-items: start;
+  }
+}
+
+.contact__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 18px 20px;
+  border-radius: var(--r-lg);
+  background: var(--brand-soft);
+  border: 1.5px solid var(--brand-line);
+  box-shadow: 0 3px 0 var(--brand-line);
+  color: var(--brand-deep);
+}
+
+.contact .contact__title {
+  font-family: var(--font-kid);
+  font-weight: 800;
+  font-size: var(--fs-xl);
+  color: var(--brand-deep);
+}
+
+.contact__lead {
+  line-height: 1.6;
   color: var(--ink-2);
 }
 
-.lp-practice {
-  align-items: flex-start;
+.contact__points {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.contact__points li {
+  position: relative;
+  padding-left: 20px;
+}
+
+.contact__points li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.5em;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sun);
+  box-shadow: 0 1.5px 0 var(--sun-deep);
+}
+
+/* ---- Form ---- */
+.contact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.contact-form__row {
+  display: grid;
+  gap: 16px;
+}
+
+@container (min-width: 520px) {
+  .contact-form__row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.contact-form__select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 42px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%231e5e55' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+}
+
+.contact-form__message {
+  min-height: 140px;
+  resize: vertical;
+  line-height: 1.55;
+  font-family: inherit;
+}
+
+.contact-form .input[aria-invalid='true'] {
+  border-color: var(--coral-ink);
+  background: var(--coral-soft);
+}
+
+.contact-form .input[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 4px rgba(166, 63, 38, 0.16);
+}
+
+/* Bal tuzağı: ekran dışında; display:none kullanılmaz (bazı botlar onu atlar) */
+.contact-form__hp {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.contact-form__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.contact-form__actions .btn {
+  width: 100%;
+}
+
+@container (min-width: 520px) {
+  .contact-form__actions .btn {
+    width: auto;
+    min-width: 200px;
+  }
+}
+
+.contact__done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 240px;
+  padding: 24px;
+  text-align: center;
+  border-radius: var(--r-lg);
+  border: 1.5px dashed var(--green-line);
+  background: var(--green-soft);
+}
+
+.contact__done > svg {
+  color: var(--green-ink);
+}
+
+.contact__done-title {
+  font-family: var(--font-kid);
+  font-weight: 800;
+  font-size: var(--fs-lg);
+  color: var(--green-ink);
 }
 
 /* ---- Alt bilgi ---- */

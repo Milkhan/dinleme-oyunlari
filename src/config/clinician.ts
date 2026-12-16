@@ -26,6 +26,8 @@ export interface ClinicianConfig {
     /** Vitrin fotoğrafı (ör. '/odyolog.jpg'); boşsa ad-soyadın baş harfleri gösterilir */
     photoUrl?: string;
     email: string;
+    /** Spam korumalı iletişim formu adresi (Formspree, Web3Forms veya /api/contact). Boşsa demo/hazırlık modu. */
+    contactFormEndpoint?: string;
     linkedinUrl: string;
     cvUrl?: string;
     demoVideoUrl?: string;
@@ -52,15 +54,15 @@ export const CLINICIAN_CONFIG: ClinicianConfig = {
   appVersion: '1.0.0',
   dataVersion: '2026.12.1',
   author: {
-    fullName: 'Ody. [Ad Soyad]',
+    fullName: 'Ody. Melike Balcı',
     title: 'Odyolog',
     university: 'Odyoloji Bölümü Mezunu',
-    bio: '0–6 yaş işitsel gelişim ve ev tabanlı dinleme materyalleri üzerine çalışan odyolog. Bu platform, ailelerin ve uzmanların ev ortamında Türkçe fonolojiye uygun, yapılandırılmış dinleme çalışmaları yapabilmesi için tasarlanmıştır.',
-    authorshipNote:
-      'Klinik tasarım, Türkçe fonolojik içerik ve pedagojik kararlar geliştirici odyoloğa aittir; yazılım geliştirme yapay zekâ destekli olarak yürütülmüştür.',
+    bio: '0–6 yaş işitsel gelişim ve ev ortamı dinleme etkinlikleri üzerine çalışan odyolog. Bu uygulama, ailelerin ve uzmanların evde Türkçe konuşma seslerine uygun, düzenli dinleme çalışmaları yapabilmesi için hazırlandı.',
+    authorshipNote: '',
     photoUrl: '',
-    email: 'odyolog@ornek.com',
-    linkedinUrl: 'https://www.linkedin.com',
+    email: '',
+    contactFormEndpoint: '',
+    linkedinUrl: '',
     cvUrl: '',
     demoVideoUrl: '',
     city: 'Türkiye',
@@ -68,9 +70,9 @@ export const CLINICIAN_CONFIG: ClinicianConfig = {
   practice: {
     consultationTitle: 'Ebeveyn Rehberliği & Kurum İşbirliği',
     consultationNote:
-      'Ev çalışma programı planlaması veya kurumlar için özelleştirilmiş içerik/ses paketi işbirliği hakkında bilgi almak için ulaşabilirsiniz.',
-    contactCtaLabel: 'İletişime Geç',
-    contactUrl: 'mailto:odyolog@ornek.com',
+      'Ev çalışma programı planlaması veya kurumlar için özelleştirilmiş içerik/ses paketi işbirliği hakkında bilgi almak için iletişim formunu kullanabilirsiniz.',
+    contactCtaLabel: 'İletişim Formu',
+    contactUrl: '#iletisim',
     institutionNote:
       'Rehabilitasyon merkezleri ve eğitim kurumları için ev programı şablonları ve ses paketi kurulumu desteklenir.',
   },
@@ -78,7 +80,7 @@ export const CLINICIAN_CONFIG: ClinicianConfig = {
     scopeBanner:
       'Bu uygulama 0–6 yaş ev ortamı dinleme oyunları için eğitsel destek aracıdır; tarama, tanı, tedavi veya işitme cihazı/implant performans izleme aracı değildir.',
     privacySummary:
-      'Verileriniz hiçbir sunucuya gönderilmez; profiller, çalışma özetleri ve ses kayıtları yalnızca bu cihazın tarayıcısında saklanır. Profil adında gerçek ad yerine takma ad veya kod kullanmanız önerilir.',
+      'Üyelik gerekmez; çalışma kayıtları yalnızca kendi cihazınızda tutulur.',
     mdrNote:
       'AB Tıbbi Cihaz Tüzüğü (MDR 2017/745 Kural 11) ve Türkiye Tıbbi Cihaz Yönetmeliği kapsamında bu yazılım; tıbbi tanı, tedavi kararı, dozaj veya fizyolojik izleme amacıyla tasarlanmamıştır. Yalnızca eğitsel ev egzersizi ve ebeveyn-çocuk etkileşim desteği sunar.',
   },

@@ -1,5 +1,6 @@
-import { BookOpen, Briefcase, Building2, FileText, GraduationCap, Linkedin, Mail, PlayCircle, ShieldCheck } from 'lucide-react';
+import { Briefcase, Building2, FileText, GraduationCap, Linkedin, Mail, PlayCircle, ShieldCheck } from 'lucide-react';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
+import { ContactForm } from '@/components/ContactForm';
 import { ERBER_LABELS, GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import { CONFUSABLE_PAIRS, LING6_SPECS } from '@/data/phonology';
 import type { ErberStage } from '@/types/game';
@@ -23,6 +24,7 @@ export function MethodologyScreen(props: { onBack: () => void }) {
           <a href="#mdr">MDR Kural 11</a>
           <a href="#vaka">Vaka anlatımı</a>
           <a href="#gelistirici">Geliştirici odyolog</a>
+          <a href="#iletisim">İletişim</a>
         </nav>
 
         <section id="erber" className="doc-section">
@@ -214,13 +216,12 @@ export function MethodologyScreen(props: { onBack: () => void }) {
               </div>
             </article>
           ) : null}
+        </section>
 
-          <div className="authorship">
-            <BookOpen size={18} aria-hidden />
-            <p>
-              <strong>Yazarlık şeffaflığı.</strong> {a.authorshipNote}
-            </p>
-          </div>
+        <section id="iletisim" className="doc-section">
+          <p className="kicker">İletişim</p>
+          <h2>Bir sorunuz ya da öneriniz mi var?</h2>
+          <ContactForm className="contact--flat" />
         </section>
 
         <p className="legal-note">{cfg.legal.scopeBanner}</p>

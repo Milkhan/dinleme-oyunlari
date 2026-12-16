@@ -19,6 +19,7 @@ import { CLINICIAN_CONFIG } from '@/config/clinician';
 import { ERBER_LABELS, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import type { ErberStage, Profile } from '@/types/game';
 import { formatDateTr } from '@/components/common';
+import { ContactForm } from '@/components/ContactForm';
 
 const STAGES: ErberStage[] = ['detection', 'discrimination', 'identification', 'comprehension'];
 const ACTIVITY_COUNT = MENU_ORDER_0_3.length + MENU_ORDER_3_6.length;
@@ -99,6 +100,7 @@ export function LandingScreen(props: {
           <a href="#ozellikler">Özellikler</a>
           <a href="#yaklasim">Klinik yaklaşım</a>
           <a href="#odyolog">Odyolog hakkında</a>
+          <a href="#iletisim">İletişim</a>
         </nav>
         <button type="button" className="btn btn--primary btn--sm lp-bar__cta" onClick={props.onOpenApp}>
           Uygulamayı aç
@@ -296,9 +298,6 @@ export function LandingScreen(props: {
                   </a>
                 ) : null}
               </div>
-              <p className="lp-author__note">
-                <strong>Yazarlık şeffaflığı.</strong> {a.authorshipNote}
-              </p>
             </div>
           </article>
 
@@ -319,6 +318,17 @@ export function LandingScreen(props: {
               </div>
             </article>
           ) : null}
+        </section>
+
+        {/* ------------------------------ İletişim ------------------------------ */}
+        <section id="iletisim" className="lp-section lp-contact" aria-labelledby="lp-contact-title">
+          <div className="lp-section__head">
+            <p className="kicker">İletişim</p>
+            <h2 id="lp-contact-title" className="lp-section__title">
+              Bir sorunuz ya da öneriniz mi var?
+            </h2>
+          </div>
+          <ContactForm />
         </section>
       </main>
 

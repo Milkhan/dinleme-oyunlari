@@ -82,7 +82,6 @@ export function ProfileScreen(props: {
   const [editing, setEditing] = useState<Profile | 'new' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [audioReady, setAudioReady] = useState(false);
-  const [persisted, setPersisted] = useState<boolean | null>(null);
   const [remind, setRemind] = useState(false);
   const [toast, showToast] = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -91,7 +90,7 @@ export function ProfileScreen(props: {
   const standalone = isStandalone();
 
   useEffect(() => {
-    void requestPersistentStorage().then(setPersisted);
+    void requestPersistentStorage();
     setRemind(props.profiles.length > 0 && shouldRemindBackup());
     return () => {
       if (delTimer.current) clearTimeout(delTimer.current);
@@ -249,40 +248,38 @@ export function ProfileScreen(props: {
           )}
         </section>
 
-        <section className="card card--flat data-card">
-          <div className="data-card__head">
-            <ShieldCheck size={22} aria-hidden />
-            <div>
-              <h2 className="card__title">Verileriniz bu cihazda</h2>
-              <p className="muted small">{CLINICIAN_CONFIG.legal.privacySummary}</p>
-            </div>
-          </div>
-          {safari && !standalone ? (
-            <div className="callout callout--warn">
-              <AlertTriangle size={20} aria-hidden />
-              <div>
-                <strong>Safari uyarısı:</strong> Safari, 7 gün boyunca açılmayan sitelerin verilerini silebilir. Paylaş →
-                “Ana Ekrana Ekle” ile uygulamayı ana ekrana ekleyin ve düzenli yedek alın.
+        <details className="card card--flat data-card">
+          <summary className="muted small" style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={16} aria-hidden />
+            <span>{CLINICIAN_CONFIG.legal.privacySummary}</span>
+            <span style={{ marginLeft: 'auto', textDecoration: 'underline' }}>Yedekle / Yükle</span>
+          </summary>
+          <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+            {safari && !standalone ? (
+              <div className="callout callout--warn">
+                <AlertTriangle size={18} aria-hidden />
+                <div>
+                  iPhone/iPad’de verilerin korunması için Paylaş → “Ana Ekrana Ekle” ile eklemeniz önerilir.
+                </div>
               </div>
+            ) : null}
+            {remind ? (
+              <div className="callout callout--info">
+                <Download size={18} aria-hidden />
+                <div>Son yedeğin üzerinden 7 günden fazla geçti.</div>
+              </div>
+            ) : null}
+            <div className="btn-row">
+              <button type="button" className="btn btn--ghost btn--sm" onClick={exportBackup} disabled={props.profiles.length === 0}>
+                <Download size={16} aria-hidden /> Yedek indir
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => fileRef.current?.click()}>
+                <Upload size={16} aria-hidden /> Yedekten yükle
+              </button>
+              <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => void importBackup(e.target.files?.[0])} />
             </div>
-          ) : null}
-          {remind ? (
-            <div className="callout callout--info">
-              <Download size={20} aria-hidden />
-              <div>Son yedeğin üzerinden 7 günden fazla geçti. Bir yedek indirmeniz önerilir.</div>
-            </div>
-          ) : null}
-          {persisted === false ? <p className="muted small">Tarayıcı kalıcı depolama izni vermedi; yedek almayı unutmayın.</p> : null}
-          <div className="btn-row">
-            <button type="button" className="btn btn--ghost" onClick={exportBackup} disabled={props.profiles.length === 0}>
-              <Download size={18} aria-hidden /> JSON yedek indir
-            </button>
-            <button type="button" className="btn btn--ghost" onClick={() => fileRef.current?.click()}>
-              <Upload size={18} aria-hidden /> Yedekten geri yükle
-            </button>
-            <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => void importBackup(e.target.files?.[0])} />
           </div>
-        </section>
+        </details>
 
         <p className="legal-note">{CLINICIAN_CONFIG.legal.scopeBanner}</p>
       </div>
