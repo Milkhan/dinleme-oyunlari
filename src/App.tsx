@@ -300,6 +300,7 @@ export default function App() {
         onPlay={(gameId) => setScreen({ name: 'game', gameId })}
         onTool={onTool}
         onSwitchProfile={() => setScreen({ name: 'profiles' })}
+        onBackToLanding={() => setScreen({ name: 'landing' })}
       />
     );
   } else if (screen.name === 'ling6') {
@@ -311,7 +312,7 @@ export default function App() {
     const bridge = { profile, onBack: goHome, onRecord: recordRound, onUpdateProfile: updateActive };
     if (!GAME_CATALOG[gameId].ageGroups.includes(profile.ageGroup)) {
       content = (
-        <HomeMenu profile={profile} onPlay={(id) => setScreen({ name: 'game', gameId: id })} onTool={onTool} onSwitchProfile={() => setScreen({ name: 'profiles' })} />
+        <HomeMenu profile={profile} onPlay={(id) => setScreen({ name: 'game', gameId: id })} onTool={onTool} onSwitchProfile={() => setScreen({ name: 'profiles' })} onBackToLanding={() => setScreen({ name: 'landing' })} />
       );
     } else if (gameId === 'kesfet') {
       content = <KesfetScreen key={gameId} voice={voice} onBack={goHome} />;

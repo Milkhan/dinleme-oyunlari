@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, ClipboardCheck, FileText, Mic, QrCode, SlidersHorizontal, Users } from 'lucide-react';
+import { BookOpen, ClipboardCheck, FileText, Home, Mic, QrCode, SlidersHorizontal, Users } from 'lucide-react';
 import { ERBER_LABELS, GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import type { ErberStage, GameId, Profile } from '@/types/game';
 import { loadProgramProgress, type ProgramProgress } from '@/state/programProgress';
@@ -22,6 +22,7 @@ export function HomeMenu(props: {
   onPlay: (id: GameId) => void;
   onTool: (tool: MenuTool) => void;
   onSwitchProfile: () => void;
+  onBackToLanding: () => void;
 }) {
   const { profile } = props;
   const [filter, setFilter] = useState<ErberFilter>('all');
@@ -59,6 +60,10 @@ export function HomeMenu(props: {
           </span>
         </button>
         <nav className="toolbar" aria-label="Yetişkin araçları">
+          <button type="button" className="tool-btn" onClick={props.onBackToLanding}>
+            <Home size={20} aria-hidden />
+            <span>Ana sayfa</span>
+          </button>
           {tools.map((t) => (
             <button key={t.id} type="button" className="tool-btn" onClick={() => props.onTool(t.id)}>
               <t.icon size={20} aria-hidden />
