@@ -48,8 +48,8 @@ async function playStaticPackSequence(keys: string[]): Promise<boolean> {
     buffers.push(b);
   }
 
-  const ctx = getAudioContext();
-  let offset = ctx.currentTime + 0.02;
+  const ctx = await ensureAudioReady();
+  let offset = ctx.currentTime + 0.03;
   for (const buf of buffers) {
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -122,6 +122,33 @@ export function getAudioContext(): AudioContext {
   return audioCtx;
 }
 
+export async function ensureAudioReady(): Promise<AudioContext> {
+  const ctx = getAudioContext();
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      // Kullanıcı etkileşimi yoksa sessizce geç
+    }
+  }
+  return ctx;
+}
+
+// İlk herhangi bir kullanıcı dokunuşunda AudioContext kilidini otomatik aç
+if (typeof window !== 'undefined') {
+  const unlockOnGesture = () => {
+    try {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
+    } catch {
+      // ignore
+    }
+  };
+  window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+  window.addEventListener('touchstart', unlockOnGesture, { passive: true });
+  window.addEventListener('keydown', unlockOnGesture, { passive: true });
+}
+
 export function stopAllAudio(): void {
   for (const node of activeNodes) {
     try {
@@ -145,35 +172,45 @@ export function playTone(
   delaySec: number,
   durationSec: number,
   pan = 0,
-  volume = 0.16,
+  volume = 0.3,
   wave: OscillatorType = 'sine'
 ): void {
+  const startNow = (ctx: AudioContext) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const start = ctx.currentTime + delaySec;
+    // Laptop/telefon hoparlörlerinde 200-360 Hz kalın tonların net duyulması için güvenli kazanç
+    const effVol = freq <= 380 ? Math.min(0.45, Math.max(volume, 0.36)) : Math.min(0.36, Math.max(volume, 0.24));
+
+    osc.type = wave;
+    osc.frequency.value = freq;
+
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(effVol, start + 0.03);
+    gain.gain.linearRampToValueAtTime(0, start + durationSec);
+
+    osc.connect(gain);
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      gain.connect(panner);
+      panner.connect(ctx.destination);
+    } else {
+      gain.connect(ctx.destination);
+    }
+
+    activeNodes.add(osc);
+    osc.onended = () => activeNodes.delete(osc);
+    osc.start(start);
+    osc.stop(start + durationSec + 0.05);
+  };
+
   const ctx = getAudioContext();
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  const start = ctx.currentTime + delaySec;
-
-  osc.type = wave;
-  osc.frequency.value = freq;
-
-  gain.gain.setValueAtTime(0, start);
-  gain.gain.linearRampToValueAtTime(volume, start + 0.04);
-  gain.gain.linearRampToValueAtTime(0, start + durationSec);
-
-  osc.connect(gain);
-  if (ctx.createStereoPanner) {
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
-    gain.connect(panner);
-    panner.connect(ctx.destination);
+  if (ctx.state === 'suspended') {
+    void ctx.resume().then(() => startNow(ctx));
   } else {
-    gain.connect(ctx.destination);
+    startNow(ctx);
   }
-
-  activeNodes.add(osc);
-  osc.onended = () => activeNodes.delete(osc);
-  osc.start(start);
-  osc.stop(start + durationSec + 0.05);
 }
 
 /** Şartname 5.1: Doğru cevapta yükselen 4 ton */
