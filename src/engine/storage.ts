@@ -1,6 +1,11 @@
 import { GAME_CATALOG } from '@/data/activities';
 import { CONFUSABLE_PAIRS } from '@/data/phonology';
 import { DINLE_MAX_LEVEL, DINLE_STARS_PER_LEVEL } from '@/engine/dinleVeYap';
+import {
+  exportAllProgramProgress,
+  importAllProgramProgress,
+  type ProgramProgress,
+} from '@/state/programProgress';
 import type {
   AgeGroup,
   ConfusionRecord,
@@ -17,11 +22,14 @@ import type {
 } from '@/types/game';
 
 export const STORAGE_KEY = 'dbo_profiles_v1';
+export const CURRENT_PROFILE_SCHEMA_VERSION = 3;
 const LAST_BACKUP_KEY = 'dbo_last_backup_at';
 const ALL_GAME_IDS = Object.keys(GAME_CATALOG) as GameId[];
 const VALID_PAIR_KEYS = new Set<string>([...CONFUSABLE_PAIRS.map((g) => g.key), 'mix']);
 const VALID_DEVICE_TYPES = new Set<DeviceType>(['none', 'hearing-aid', 'cochlear-implant', 'bimodal', 'other']);
 const VALID_DEVICE_SIDES = new Set<DeviceSide>(['bilateral', 'left', 'right', 'unspecified']);
+const VALID_LING6_SOUNDS = new Set<string>(['m', 'u', 'a', 'i', 'ş', 's', 'sessiz']);
+const VALID_LING6_CONDITIONS = new Set<Ling6Session['condition']>(['free-field', 'left', 'right']);
 
 function getSafeStorage(storage?: Storage): Storage | null {
   if (storage) return storage;
@@ -74,6 +82,7 @@ export function createProfile(input: {
   const cleanName = input.name.trim().slice(0, 20) || `Kişi ${(input.existingCount ?? 0) + 1}`;
   return {
     id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    schemaVersion: CURRENT_PROFILE_SCHEMA_VERSION,
     name: cleanName,
     avatar: input.avatar || '🧒',
     ageGroup: input.ageGroup,
@@ -105,20 +114,65 @@ export interface ProfileStore {
   profiles: Profile[];
 }
 
+export type ProfilesLoadStatus = 'ok' | 'missing' | 'corrupt' | 'unavailable';
+
+export interface ProfilesLoadResult {
+  status: ProfilesLoadStatus;
+  profiles: Profile[];
+  corruptBackupKey?: string;
+}
+
+export type ProfileEditablePatch = Partial<
+  Pick<Profile, 'name' | 'avatar' | 'ageGroup' | 'deviceType' | 'deviceSide'>
+>;
+
 /**
- * Astra P0 düzeltmesi (1.1 & 1.2):
- * - Kayıt bazlı doğrulama: tek bozuk profil tüm listeyi [] yapmaz, atlanır.
- * - İdempotent v1 -> v2 migrasyon: kaldırılan modlar (bul/kat/mix/sah/ayir) ve
- *   düşürülen üst sınırlar (bellek 4->3) güvenle dönüştürülür.
+ * Tekilleştirme: aynı (veya trim sonrası aynı) kimliğe sahip ikinci kayıt
+ * ilk profilin verisini ezmesin diye benzersiz kimlik üretilir.
  */
-export function loadProfiles(storage?: Storage): Profile[] {
+export function dedupeProfileIds(profiles: Profile[]): Profile[] {
+  const seen = new Set<string>();
+  return profiles.map((p, idx) => {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      return p;
+    }
+    let nextId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${idx}`;
+    while (seen.has(nextId)) {
+      nextId = `${nextId}_${Math.random().toString(36).slice(2, 4)}`;
+    }
+    seen.add(nextId);
+    return { ...p, id: nextId };
+  });
+}
+
+/**
+ * Ayrıştırılmış profil okuma: ok | missing | corrupt | unavailable.
+ * Bozuk JSON durumunda ham metin yedek anahtara kopyalanır, üzerine yazılmaz.
+ */
+export function loadProfilesResult(storage?: Storage): ProfilesLoadResult {
+  const store = getSafeStorage(storage);
+  if (!store) return { status: 'unavailable', profiles: [] };
+
+  let raw: string | null;
   try {
-    const store = getSafeStorage(storage);
-    if (!store) return [];
-    const raw = store.getItem(STORAGE_KEY);
-    if (!raw) return [];
+    raw = store.getItem(STORAGE_KEY);
+  } catch {
+    return { status: 'unavailable', profiles: [] };
+  }
+  if (raw === null) return { status: 'missing', profiles: [] };
+
+  try {
     const parsed = JSON.parse(raw) as Partial<ProfileStore>;
-    if (!parsed || !Array.isArray(parsed.profiles)) return [];
+    if (!parsed || !Array.isArray(parsed.profiles)) {
+      const backupKey = `dbo_profiles_corrupt_backup_${Date.now()}`;
+      try {
+        store.setItem(backupKey, raw);
+      } catch {
+        // ignore
+      }
+      return { status: 'corrupt', profiles: [], corruptBackupKey: backupKey };
+    }
     const valid: Profile[] = [];
     for (const item of parsed.profiles) {
       if (!item || typeof item !== 'object') continue;
@@ -128,17 +182,83 @@ export function loadProfiles(storage?: Storage): Profile[] {
         // Bozuk tekil kayıt diğer profilleri bozmaz
       }
     }
-    return valid;
+    return { status: 'ok', profiles: dedupeProfileIds(valid) };
   } catch {
-    return [];
+    const backupKey = `dbo_profiles_corrupt_backup_${Date.now()}`;
+    try {
+      store.setItem(backupKey, raw);
+    } catch {
+      // ignore
+    }
+    return { status: 'corrupt', profiles: [], corruptBackupKey: backupKey };
   }
+}
+
+export function loadProfiles(storage?: Storage): Profile[] {
+  return loadProfilesResult(storage).profiles;
 }
 
 export function saveProfiles(profiles: Profile[], storage?: Storage): void {
   const store = getSafeStorage(storage);
   if (!store) return;
-  const payload: ProfileStore = { version: 2, profiles };
+  const payload: ProfileStore = { version: CURRENT_PROFILE_SCHEMA_VERSION, profiles: dedupeProfileIds(profiles) };
   store.setItem(STORAGE_KEY, JSON.stringify(payload));
+}
+
+export interface MutateProfilesResult {
+  status: ProfilesLoadStatus;
+  profiles: Profile[];
+  saved: boolean;
+  saveError?: 'corrupt' | 'quota';
+}
+
+/**
+ * Kanonik çoklu-sekme güvenli profil mutasyonu:
+ * - status === 'corrupt': bozuk depoyu asla ezmez.
+ * - status === 'unavailable': bellek içi fallbackList üzerinden güvenli çalışır ([A] -> [A, B]).
+ * - status === 'ok' | 'missing': taze depodan okur; boş [] gerçek silme olarak korunur (diriltme yok).
+ */
+export function mutateProfilesInStorage(
+  updater: (current: Profile[]) => Profile[],
+  fallbackList: Profile[],
+  storage?: Storage
+): MutateProfilesResult {
+  const loaded = loadProfilesResult(storage);
+  if (loaded.status === 'corrupt') {
+    return { status: 'corrupt', profiles: fallbackList, saved: false, saveError: 'corrupt' };
+  }
+  const base = loaded.status === 'unavailable' ? fallbackList : loaded.profiles;
+  const next = dedupeProfileIds(updater(base));
+  if (loaded.status === 'unavailable') {
+    return { status: 'unavailable', profiles: next, saved: false };
+  }
+  try {
+    saveProfiles(next, storage);
+    return { status: loaded.status, profiles: next, saved: true };
+  } catch {
+    return { status: loaded.status, profiles: next, saved: false, saveError: 'quota' };
+  }
+}
+
+/** Profil düzenlemede yalnız izinli ve değişen alanları uygular; yıldız/tur/Ling-6'ya dokunmaz */
+export function applyProfilePatch(profile: Profile, patch: ProfileEditablePatch): Profile {
+  const next = { ...profile };
+  if (typeof patch.name === 'string' && patch.name.trim()) {
+    next.name = patch.name.trim().slice(0, 20);
+  }
+  if (typeof patch.avatar === 'string' && patch.avatar.trim()) {
+    next.avatar = patch.avatar.trim().slice(0, 8);
+  }
+  if (patch.ageGroup === '0-3' || patch.ageGroup === '3-6') {
+    next.ageGroup = patch.ageGroup;
+  }
+  if (typeof patch.deviceType === 'string' && VALID_DEVICE_TYPES.has(patch.deviceType)) {
+    next.deviceType = patch.deviceType;
+  }
+  if (typeof patch.deviceSide === 'string' && VALID_DEVICE_SIDES.has(patch.deviceSide)) {
+    next.deviceSide = patch.deviceSide;
+  }
+  return next;
 }
 
 function normalizeDinleMode(raw: unknown): DinleMode {
@@ -150,9 +270,10 @@ function normalizeKategoriMode(raw: unknown): KategoriGameMode {
   return raw === 'degil' ? 'degil' : 'hangi';
 }
 
+/** Katı tamsayı sıkıştırma: yalnız sonlu number kabul eder (null/""/[]/{toString:null} reddedilir) */
 function clampInt(val: unknown, min: number, max: number, fallback: number): number {
-  const n = Math.floor(Number(val));
-  if (!Number.isFinite(n)) return fallback;
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  const n = Math.floor(val);
   return Math.max(min, Math.min(max, n));
 }
 
@@ -167,8 +288,16 @@ export function computeGameCups(profile: Profile, gameId: GameId): number {
 
 export function normalizeHomeProgram(program: HomeProgram | null | undefined): HomeProgram | null {
   if (!program || typeof program !== 'object' || !Array.isArray(program.items)) return null;
+  const seenIds = new Set<string>();
+  let seq = 1;
   const items = program.items
-    .filter((it) => it && typeof it === 'object' && isOwnGameId(it.gameId))
+    .filter((it) => {
+      if (!it || typeof it !== 'object' || !isOwnGameId(it.gameId)) return false;
+      if (it.gameId === 'ses' && it.pairKey !== undefined) {
+        if (typeof it.pairKey !== 'string' || !VALID_PAIR_KEYS.has(it.pairKey)) return false;
+      }
+      return true;
+    })
     .map((it, idx) => {
       let mode = typeof it.mode === 'string' ? it.mode : undefined;
       let maxLvl = GAME_CATALOG[it.gameId].maxLevel;
@@ -180,8 +309,13 @@ export function normalizeHomeProgram(program: HomeProgram | null | undefined): H
         it.gameId === 'ses' && typeof it.pairKey === 'string' && VALID_PAIR_KEYS.has(it.pairKey)
           ? it.pairKey
           : undefined;
+      let itemId = typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`;
+      while (seenIds.has(itemId)) {
+        itemId = `task-${seq++}`;
+      }
+      seenIds.add(itemId);
       return {
-        itemId: typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`,
+        itemId,
         gameId: it.gameId,
         mode,
         pairKey,
@@ -253,8 +387,11 @@ export function migrateProfile(p: Partial<Profile>): Profile {
   const dinleMode = normalizeDinleMode(rawPrefs.dinleMode);
   const kategoriGameMode = normalizeKategoriMode(rawPrefs.kategoriGameMode);
 
-  // P0-01 düzeltmesi: hem doğrudan v1 -> v2.0.2 hem de ara sürüm (v1 -> v2.0 -> v2.0.2)
-  // geçişinde sıfırlanmış dinleProgress ({0,0}) + korunan stars.dinle > 0 durumu kurtarılır.
+  const prevSchema = typeof p.schemaVersion === 'number' && Number.isFinite(p.schemaVersion) ? p.schemaVersion : 0;
+
+  // Tek seferlik v1 -> v2.0 -> v2.0.3 kurtarma (schemaVersion < 3):
+  // - v2.0'da dinleProgress {level:1, totalStars:0} yazılıp stars.dinle>0 VEYA elle seçilmiş levels.dinle>1
+  //   kaldıysa kurtarılır; schemaVersion >= 3 profillerde bir daha tetiklenmez (elle L1 seçimi korunur).
   const rawDinle = p.dinleProgress;
   const legacyDinleStars = mergedStars.dinle;
   const legacyDinleLevel = clampInt(rawLevels.dinle, 1, 5, 1);
@@ -270,9 +407,19 @@ export function migrateProfile(p: Partial<Profile>): Profile {
   const rawDinleSum = hasValidRawDinle
     ? clampInt(rawDinle!.koy.totalStars, 0, 100000, 0) + clampInt(rawDinle!.bahce.totalStars, 0, 100000, 0)
     : 0;
+  const rawDinleMaxLevel = hasValidRawDinle
+    ? Math.max(clampInt(rawDinle!.koy.level, 1, DINLE_MAX_LEVEL.koy, 1), clampInt(rawDinle!.bahce.level, 1, DINLE_MAX_LEVEL.bahce, 1))
+    : 1;
+
+  const needsLegacyDinleRecovery =
+    !hasValidRawDinle ||
+    (prevSchema < CURRENT_PROFILE_SCHEMA_VERSION &&
+      rawDinleSum === 0 &&
+      rawDinleMaxLevel === 1 &&
+      (legacyDinleStars > 0 || legacyDinleLevel > 1));
 
   let dinleProgress: DinleProgress;
-  if (hasValidRawDinle && (rawDinleSum > 0 || legacyDinleStars === 0)) {
+  if (!needsLegacyDinleRecovery && hasValidRawDinle) {
     dinleProgress = {
       koy: {
         level: clampInt(rawDinle!.koy.level, 1, DINLE_MAX_LEVEL.koy, 1),
@@ -289,9 +436,7 @@ export function migrateProfile(p: Partial<Profile>): Profile {
     const isBahce = dinleMode === 'bahce';
     const koyStars = isBahce ? 0 : legacyDinleStars;
     const bahceStars = isBahce ? legacyDinleStars : 0;
-    // Yalnız v2.0 ara sürümünün levels.dinle'yi 1'e sıfırladığı durumda yıldızdan seviye çıkarılır;
-    // doğrudan v1 profilinde kayıtlı legacyDinleLevel korunur.
-    const inferFromStars = hasValidRawDinle && rawDinleSum === 0 && legacyDinleLevel === 1;
+    const inferFromStars = hasValidRawDinle && rawDinleSum === 0 && legacyDinleLevel === 1 && legacyDinleStars > 0;
     const inferredKoyLevel = inferFromStars
       ? Math.min(DINLE_MAX_LEVEL.koy, Math.floor(koyStars / DINLE_STARS_PER_LEVEL.koy) + 1)
       : legacyDinleLevel;
@@ -339,13 +484,43 @@ export function migrateProfile(p: Partial<Profile>): Profile {
         }))
     : [];
 
+  // Katı Ling-6 oturum doğrulaması: bozuk/null giriş içeren oturum kırpılıp uydurulmaz, elenir
   const ling6History: Ling6Session[] = Array.isArray(p.ling6History)
     ? p.ling6History
-        .filter(
-          (s): s is Ling6Session =>
-            Boolean(s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.entries))
-        )
+        .filter((s): s is Ling6Session => {
+          if (!s || typeof s !== 'object') return false;
+          if (typeof s.id !== 'string' || !s.id.trim()) return false;
+          if (typeof s.date !== 'string' || !s.date.trim()) return false;
+          if (typeof s.distanceMeters !== 'number' || !Number.isFinite(s.distanceMeters) || s.distanceMeters <= 0 || s.distanceMeters > 10) {
+            return false;
+          }
+          if (!Array.isArray(s.entries) || s.entries.length === 0) return false;
+          return s.entries.every(
+            (e) =>
+              Boolean(
+                e &&
+                  typeof e === 'object' &&
+                  typeof e.sound === 'string' &&
+                  VALID_LING6_SOUNDS.has(e.sound) &&
+                  typeof e.detected === 'boolean' &&
+                  typeof e.isCatchTrial === 'boolean'
+              )
+          );
+        })
         .slice(0, 100)
+        .map((s) => ({
+          id: s.id,
+          date: s.date,
+          timestamp: typeof s.timestamp === 'string' ? s.timestamp : new Date().toISOString(),
+          distanceMeters: s.distanceMeters,
+          condition: VALID_LING6_CONDITIONS.has(s.condition) ? s.condition : 'free-field',
+          notes: typeof s.notes === 'string' ? s.notes.slice(0, 200) : '',
+          entries: s.entries.map((e) => ({
+            sound: e.sound,
+            detected: e.detected,
+            isCatchTrial: e.isCatchTrial,
+          })),
+        }))
     : [];
 
   const safeConfusablePair =
@@ -355,6 +530,7 @@ export function migrateProfile(p: Partial<Profile>): Profile {
 
   return {
     id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : base.id,
+    schemaVersion: CURRENT_PROFILE_SCHEMA_VERSION,
     name: safeName,
     avatar: safeAvatar,
     ageGroup: base.ageGroup,
@@ -396,12 +572,13 @@ export function migrateProfile(p: Partial<Profile>): Profile {
 export function recordRoundOutcome(
   profile: Profile,
   gameId: GameId,
-  outcome: { hadMistakeThisRound: boolean; repeatCount: number }
+  outcome: { hadMistakeThisRound: boolean; repeatCount: number },
+  opts?: { suppressAutoLevelUp?: boolean }
 ): { updated: Profile; leveledUp: boolean } {
   const maxAutoLvl = gameId === 'ses' ? 3 : GAME_CATALOG[gameId].maxLevel;
   const nextStars = (profile.stars[gameId] ?? 0) + 1;
   const curLvl = profile.levels[gameId] ?? 1;
-  const leveledUp = profile.autoLevelUp && nextStars % 4 === 0 && curLvl < maxAutoLvl;
+  const leveledUp = !opts?.suppressAutoLevelUp && profile.autoLevelUp && nextStars % 4 === 0 && curLvl < maxAutoLvl;
   const nextLvl = leveledUp ? curLvl + 1 : curLvl;
   const prevStat = profile.stats[gameId] ?? {
     firstTryOk: 0,
@@ -434,7 +611,8 @@ export function recordRoundOutcome(
 export function recordDinleOutcome(
   profile: Profile,
   mode: DinleMode,
-  outcome: { hadMistakeThisRound: boolean; repeatCount: number }
+  outcome: { hadMistakeThisRound: boolean; repeatCount: number },
+  opts?: { suppressAutoLevelUp?: boolean }
 ): { updated: Profile; leveledUp: boolean } {
   const cur = profile.dinleProgress[mode];
   const threshold = DINLE_STARS_PER_LEVEL[mode]; // koy: 4, bahce: 5
@@ -442,7 +620,7 @@ export function recordDinleOutcome(
 
   const nextTotal = cur.totalStars + 1;
   const nextInLevel = cur.starsInLevel + 1;
-  const leveledUp = profile.autoLevelUp && nextInLevel >= threshold && cur.level < maxLvl;
+  const leveledUp = !opts?.suppressAutoLevelUp && profile.autoLevelUp && nextInLevel >= threshold && cur.level < maxLvl;
 
   const nextModeProgress = {
     level: leveledUp ? cur.level + 1 : cur.level,
@@ -539,14 +717,17 @@ export interface BackupEnvelope {
   version: 2;
   exportedAt: string;
   profiles: Profile[];
+  programProgress?: Record<string, ProgramProgress>;
 }
 
 export function exportProfilesJson(profiles: Profile[]): string {
+  const programProgress = exportAllProgramProgress(profiles);
   const env: BackupEnvelope = {
     schema: 'dinleme-oyunlari-backup',
     version: 2,
     exportedAt: new Date().toISOString(),
     profiles,
+    ...(Object.keys(programProgress).length > 0 ? { programProgress } : {}),
   };
   return JSON.stringify(env, null, 2);
 }
@@ -561,7 +742,10 @@ export function importProfilesJson(raw: string): Profile[] {
     if (!item || typeof item !== 'object') continue;
     out.push(migrateProfile(item as Partial<Profile>));
   }
-  return out;
+  if (parsed.programProgress) {
+    importAllProgramProgress(parsed.programProgress);
+  }
+  return dedupeProfileIds(out);
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

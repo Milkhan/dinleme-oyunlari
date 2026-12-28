@@ -81,6 +81,7 @@ export interface Ling6Session {
 
 export interface Profile {
   id: string;
+  schemaVersion?: number;
   name: string;
   avatar: string;
   ageGroup: AgeGroup;

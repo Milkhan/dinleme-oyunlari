@@ -19,6 +19,7 @@ import {
   markBackupCompleted,
   requestPersistentStorage,
   shouldRemindBackup,
+  type ProfileEditablePatch,
 } from '@/engine/storage';
 import { getAudioContext, playSuccessChime, speakText, type VoiceSettings } from '@/audio/audioEngine';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
@@ -73,7 +74,7 @@ export function ProfileScreen(props: {
   pendingProgramTitle?: string | null;
   onSelect: (id: string) => void;
   onCreate: (p: Profile) => void;
-  onUpdate: (p: Profile) => void;
+  onUpdate: (id: string, patch: ProfileEditablePatch) => void;
   onDelete: (id: string) => void;
   onImport: (profiles: Profile[]) => void;
   onOpenMethodology: () => void;
@@ -281,9 +282,12 @@ export function ProfileScreen(props: {
           initial={editing === 'new' ? null : editing}
           existingCount={props.profiles.length}
           onCancel={() => setEditing(null)}
-          onSave={(p) => {
-            if (editing === 'new') props.onCreate(p);
-            else props.onUpdate(p);
+          onCreate={(p) => {
+            props.onCreate(p);
+            setEditing(null);
+          }}
+          onUpdate={(id, patch) => {
+            props.onUpdate(id, patch);
             setEditing(null);
           }}
         />
@@ -297,7 +301,8 @@ function ProfileForm(props: {
   initial: Profile | null;
   existingCount: number;
   onCancel: () => void;
-  onSave: (p: Profile) => void;
+  onCreate: (p: Profile) => void;
+  onUpdate: (id: string, patch: ProfileEditablePatch) => void;
 }) {
   const init = props.initial;
   const [name, setName] = useState(init?.name ?? '');
@@ -308,16 +313,21 @@ function ProfileForm(props: {
 
   const save = () => {
     if (init) {
-      props.onSave({
-        ...init,
-        name: name.trim().slice(0, 20) || init.name,
-        avatar,
-        ageGroup,
-        deviceType,
-        deviceSide,
-      });
+      // Yalnız gerçekten değişen alanlar gönderilir; diğer sekmedeki yıldız/tur/cihaz ezilmez
+      const patch: ProfileEditablePatch = {};
+      const cleanName = name.trim().slice(0, 20) || init.name;
+      if (cleanName !== init.name) patch.name = cleanName;
+      if (avatar !== init.avatar) patch.avatar = avatar;
+      if (ageGroup !== init.ageGroup) patch.ageGroup = ageGroup;
+      if (deviceType !== init.deviceType) patch.deviceType = deviceType;
+      if (deviceSide !== init.deviceSide) patch.deviceSide = deviceSide;
+      if (Object.keys(patch).length > 0) {
+        props.onUpdate(init.id, patch);
+      } else {
+        props.onCancel();
+      }
     } else {
-      props.onSave(createProfile({ name, avatar, ageGroup, deviceType, deviceSide, existingCount: props.existingCount }));
+      props.onCreate(createProfile({ name, avatar, ageGroup, deviceType, deviceSide, existingCount: props.existingCount }));
     }
   };
 

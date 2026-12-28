@@ -40,36 +40,51 @@ export function decodeHomeProgram(code: string): HomeProgram {
   if (validItems.length === 0) {
     throw new Error('Ev programında geçerli etkinlik bulunamadı.');
   }
+  const items = validItems.map((it, idx) => {
+    const gid = it.gameId as GameId;
+    let mode = typeof it.mode === 'string' ? it.mode : undefined;
+    let maxL = GAME_CATALOG[gid].maxLevel;
+    if (gid === 'dinle') {
+      const m: DinleMode = it.mode === 'bahce' || it.mode === 'sah' ? 'bahce' : 'koy';
+      mode = m;
+      maxL = DINLE_MAX_LEVEL[m];
+    }
+    if (gid === 'ses' && it.pairKey !== undefined) {
+      if (typeof it.pairKey !== 'string' || !VALID_PAIR_KEYS.has(it.pairKey)) {
+        throw new Error('Ev programında geçersiz ses çifti bulundu.');
+      }
+    }
+    const pairKey = gid === 'ses' && typeof it.pairKey === 'string' ? it.pairKey : undefined;
+    return {
+      rawItemId: typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`,
+      gameId: gid,
+      mode,
+      pairKey,
+      level: Math.max(1, Math.min(maxL, typeof it.level === 'number' && Number.isFinite(it.level) ? Math.floor(it.level) : 1)),
+      targetRounds: Math.max(1, Math.min(20, typeof it.targetRounds === 'number' && Number.isFinite(it.targetRounds) ? Math.floor(it.targetRounds) : 4)),
+      note: typeof it.note === 'string' && it.note.trim() ? it.note.trim().slice(0, 80) : undefined,
+    };
+  });
+
+  const seenIds = new Set<string>();
+  let seq = 1;
+  const dedupedItems = items.map(({ rawItemId, ...rest }) => {
+    let itemId = rawItemId;
+    while (seenIds.has(itemId)) {
+      itemId = `task-${seq++}`;
+    }
+    seenIds.add(itemId);
+    return { itemId, ...rest };
+  });
+
   return {
     id: typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim().slice(0, 60) : `hp_${Date.now()}`,
     title: parsed.title.trim().slice(0, 60),
     therapistName: typeof parsed.therapistName === 'string' && parsed.therapistName.trim() ? parsed.therapistName.trim().slice(0, 40) : undefined,
     createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
     ageGroup: parsed.ageGroup === '0-3' ? '0-3' : '3-6',
-    weeklyMinutesGoal: Math.max(5, Math.min(300, Math.floor(Number(parsed.weeklyMinutesGoal)) || 30)),
-    items: validItems.map((it, idx) => {
-      const gid = it.gameId as GameId;
-      let mode = typeof it.mode === 'string' ? it.mode : undefined;
-      let maxL = GAME_CATALOG[gid].maxLevel;
-      if (gid === 'dinle') {
-        const m: DinleMode = it.mode === 'bahce' || it.mode === 'sah' ? 'bahce' : 'koy';
-        mode = m;
-        maxL = DINLE_MAX_LEVEL[m];
-      }
-      const pairKey =
-        gid === 'ses' && typeof it.pairKey === 'string' && VALID_PAIR_KEYS.has(it.pairKey)
-          ? it.pairKey
-          : undefined;
-      return {
-        itemId: typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`,
-        gameId: gid,
-        mode,
-        pairKey,
-        level: Math.max(1, Math.min(maxL, Math.floor(Number(it.level)) || 1)),
-        targetRounds: Math.max(1, Math.min(20, Math.floor(Number(it.targetRounds)) || 4)),
-        note: typeof it.note === 'string' && it.note.trim() ? it.note.trim().slice(0, 80) : undefined,
-      };
-    }),
+    weeklyMinutesGoal: Math.max(5, Math.min(300, typeof parsed.weeklyMinutesGoal === 'number' && Number.isFinite(parsed.weeklyMinutesGoal) ? Math.floor(parsed.weeklyMinutesGoal) : 30)),
+    items: dedupedItems,
   };
 }
 

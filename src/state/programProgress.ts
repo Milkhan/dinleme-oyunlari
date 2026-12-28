@@ -1,7 +1,9 @@
+import type { HomeProgram, Profile } from '@/types/game';
+
 /**
  * Aktif Terapist Ev Programı için tur ilerlemesi.
  * Profil şemasını değiştirmemek için ayrı bir localStorage anahtarında tutulur:
- * dbo_program_progress_<profilId>_<programId> -> { [gameId]: tamamlanan tur }
+ * dbo_program_progress_<profilId>_<programId> -> { [itemId]: tamamlanan tur, _migrated?: 1 }
  */
 function key(profileId: string, programId: string): string {
   return `dbo_program_progress_${profileId}_${programId}`;
@@ -20,20 +22,58 @@ export function loadProgramProgress(profileId: string, programId: string): Progr
   }
 }
 
+/**
+ * Tek seferlik eski gameId sayacı -> itemId göçü (P1-03):
+ * v2.0.1 artığı `{ ses: 3, "task-1": 1 }` gibi birikimleri ilk eşleşen itemId ile
+ * TOPLAYARAK (`3 + 1 = 4`) birleştirir, eski gameId anahtarını siler ve `_migrated: 1` yazar.
+ */
+export function migrateProgramProgressOnce(profileId: string, program: HomeProgram): ProgramProgress {
+  const cur = loadProgramProgress(profileId, program.id);
+  if (cur._migrated === 1) return cur;
+
+  const next: ProgramProgress = { ...cur };
+  const itemIds = new Set(program.items.map((it, idx) => it.itemId ?? `task-${idx + 1}`));
+  const claimedLegacyGames = new Set<string>();
+  let changed = false;
+
+  for (let i = 0; i < program.items.length; i++) {
+    const it = program.items[i];
+    const tid = it.itemId ?? `task-${i + 1}`;
+    const legacyKey = it.gameId;
+    if (
+      legacyKey !== tid &&
+      !itemIds.has(legacyKey) &&
+      !claimedLegacyGames.has(legacyKey) &&
+      typeof next[legacyKey] === 'number' &&
+      next[legacyKey] > 0
+    ) {
+      next[tid] = (typeof next[tid] === 'number' ? next[tid] : 0) + next[legacyKey];
+      delete next[legacyKey];
+      claimedLegacyGames.add(legacyKey);
+      changed = true;
+    }
+  }
+
+  next._migrated = 1;
+  if (changed || cur._migrated !== 1) {
+    try {
+      localStorage.setItem(key(profileId, program.id), JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
 export function bumpProgramProgress(
   profileId: string,
   programId: string,
   taskKey: string,
-  legacyFallbackKey?: string
+  program?: HomeProgram
 ): ProgramProgress {
-  const cur = loadProgramProgress(profileId, programId);
-  const baseVal =
-    cur[taskKey] !== undefined
-      ? cur[taskKey]
-      : legacyFallbackKey && cur[legacyFallbackKey] !== undefined
-        ? cur[legacyFallbackKey]
-        : 0;
-  const next: ProgramProgress = { ...cur, [taskKey]: baseVal + 1 };
+  const cur = program ? migrateProgramProgressOnce(profileId, program) : loadProgramProgress(profileId, programId);
+  const baseVal = typeof cur[taskKey] === 'number' && Number.isFinite(cur[taskKey]) ? cur[taskKey] : 0;
+  const next: ProgramProgress = { ...cur, [taskKey]: baseVal + 1, _migrated: 1 };
   try {
     localStorage.setItem(key(profileId, programId), JSON.stringify(next));
   } catch {
@@ -47,5 +87,33 @@ export function clearProgramProgress(profileId: string, programId: string): void
     localStorage.removeItem(key(profileId, programId));
   } catch {
     // ignore
+  }
+}
+
+export function exportAllProgramProgress(profiles: Profile[]): Record<string, ProgramProgress> {
+  const out: Record<string, ProgramProgress> = {};
+  for (const p of profiles) {
+    if (!p.activeProgram) continue;
+    const prog = loadProgramProgress(p.id, p.activeProgram.id);
+    if (Object.keys(prog).length > 0) {
+      out[`${p.id}::${p.activeProgram.id}`] = prog;
+    }
+  }
+  return out;
+}
+
+export function importAllProgramProgress(map: Record<string, ProgramProgress> | undefined): void {
+  if (!map || typeof map !== 'object') return;
+  for (const [compound, val] of Object.entries(map)) {
+    const sep = compound.indexOf('::');
+    if (sep <= 0 || !val || typeof val !== 'object') continue;
+    const profileId = compound.slice(0, sep);
+    const programId = compound.slice(sep + 2);
+    if (!profileId || !programId) continue;
+    try {
+      localStorage.setItem(key(profileId, programId), JSON.stringify(val));
+    } catch {
+      // ignore
+    }
   }
 }

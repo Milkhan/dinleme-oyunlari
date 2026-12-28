@@ -443,24 +443,27 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
     expect(m.confusionLog.length).toBe(1);
   });
 
-  it('HomeProgram prototype-key (toString) ve geçersiz pairKey (sayı / f-v) girdilerini güvenle reddeder/temizler', () => {
-    const evil = {
-      id: 'hp_evil',
+  it('HomeProgram prototype-key (toString) reddedilir, geçersiz pairKey (sayı / f-v) açık hata fırlatır', () => {
+    const evilProto = {
+      id: 'hp_proto',
       title: 'Kötü Kod',
       createdAt: '2026-12-28T12:00:00Z',
       ageGroup: '3-6' as const,
       weeklyMinutesGoal: 30,
       items: [
         { gameId: 'toString', level: 1, targetRounds: 4 },
-        { gameId: 'ses', pairKey: 7, level: 1, targetRounds: 4 },
-        { gameId: 'ses', pairKey: 'f-v', level: 2, targetRounds: 4 },
+        { gameId: 'ses', pairKey: 'k-t', level: 1, targetRounds: 4 },
       ],
     };
-    const decoded = decodeHomeProgram(encodeHomeProgram(evil as unknown as Parameters<typeof encodeHomeProgram>[0]));
-    expect(decoded.items.length).toBe(2);
-    expect(decoded.items.every((it) => it.gameId === 'ses')).toBe(true);
-    expect(decoded.items[0].pairKey).toBeUndefined();
-    expect(decoded.items[1].pairKey).toBeUndefined();
+    const decoded = decodeHomeProgram(encodeHomeProgram(evilProto as unknown as Parameters<typeof encodeHomeProgram>[0]));
+    expect(decoded.items.length).toBe(1);
+    expect(decoded.items[0].gameId).toBe('ses');
+
+    const badPairNum = { ...evilProto, items: [{ gameId: 'ses', pairKey: 7, level: 1, targetRounds: 4 }] };
+    expect(() => decodeHomeProgram(encodeHomeProgram(badPairNum as unknown as Parameters<typeof encodeHomeProgram>[0]))).toThrow();
+
+    const badPairStr = { ...evilProto, items: [{ gameId: 'ses', pairKey: 'f-v', level: 2, targetRounds: 4 }] };
+    expect(() => decodeHomeProgram(encodeHomeProgram(badPairStr as unknown as Parameters<typeof encodeHomeProgram>[0]))).toThrow();
   });
 
   it('Eski gameId anahtarlı program ilerlemesi (ses:3) yeni task-1 anahtarına geçerken geri düşmez', () => {
@@ -475,8 +478,16 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
       },
     });
     try {
+      const prog = {
+        id: 'hp1',
+        title: 'Test',
+        createdAt: '2026-12-28T00:00:00Z',
+        ageGroup: '3-6' as const,
+        weeklyMinutesGoal: 30,
+        items: [{ itemId: 'task-1', gameId: 'ses' as const, level: 1, targetRounds: 4 }],
+      };
       mem['dbo_program_progress_p1_hp1'] = JSON.stringify({ ses: 3 });
-      bumpProgramProgress('p1', 'hp1', 'task-1', 'ses');
+      bumpProgramProgress('p1', 'hp1', 'task-1', prog);
       const cur = loadProgramProgress('p1', 'hp1');
       expect(cur['task-1']).toBe(4);
     } finally {

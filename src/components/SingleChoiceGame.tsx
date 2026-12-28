@@ -4,7 +4,7 @@ import { generateSingleChoiceRound, type SingleChoiceParams } from '@/engine/sin
 import { appendConfusionRecord } from '@/engine/storage';
 import {
   detectSingleChannelOutput,
-  playFilteredNoise,
+  playNoiseWithWord,
   playSfx,
   playSuccessChime,
   playTone,
@@ -73,6 +73,8 @@ export function SingleChoiceGame(props: Props) {
   profileRef.current = profile;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  const taskRef = useRef(props.activeTask ?? null);
+  taskRef.current = props.activeTask ?? null;
 
   const initialPhase: Phase =
     gameId === 'kalin' && (profile.stats.kalin?.totalSessions ?? 0) === 0
@@ -105,9 +107,13 @@ export function SingleChoiceGame(props: Props) {
       if (s.kind === 'word') {
         setAnswerable(true);
         void speakText(s.text, v);
+        setPlaying(true);
+        timers.schedule(() => setPlaying(false), stimulusDurationMs(r, v.rate));
       } else if (s.kind === 'sfx') {
         setAnswerable(true);
         void playSfx(s.id, s.fallbackText);
+        setPlaying(true);
+        timers.schedule(() => setPlaying(false), stimulusDurationMs(r, v.rate));
       } else if (s.kind === 'tone') {
         setAnswerable(true);
         const n = s.repeatCount ?? 1;
@@ -115,30 +121,34 @@ export function SingleChoiceGame(props: Props) {
         for (let i = 0; i < n; i++) {
           playTone(s.freq, i * (s.duration + gap), s.duration, s.pan ?? 0, 0.25, s.wave);
         }
+        setPlaying(true);
+        timers.schedule(() => setPlaying(false), stimulusDurationMs(r, v.rate));
       } else {
-        // Gürültüde Dinle (P1-07): 800 ms gürültü girişi bitip sözcük başlamadan cevap açılmaz
+        // Gürültüde Dinle (P1-07 & P1-08): tek oturum, sözcük gerçekten başlayınca cevap açılır
         setAnswerable(false);
-        const ms = estimateSpeechMs(s.text, v.rate);
-        playFilteredNoise(s.noiseGain, ms / 1000 + 1.6);
-        timers.schedule(() => {
-          setAnswerable(true);
-          void speakText(s.text, v);
-        }, 800);
+        setPlaying(true);
+        void playNoiseWithWord(s.text, s.noiseGain, v, () => setAnswerable(true)).then((res) => {
+          setPlaying(false);
+          if (res === 'failed') {
+            showToast('Ses çalınamadı; tekrar dinle düğmesine dokunun.');
+          }
+        });
       }
-      setPlaying(true);
-      timers.schedule(() => setPlaying(false), stimulusDurationMs(r, v.rate));
     },
-    [timers]
+    [showToast, timers]
   );
 
   const newRound = useCallback(() => {
     timers.clearAll();
     stopAllAudio();
     const p = profileRef.current;
+    const t = taskRef.current;
+    const effLevel = t ? Math.max(1, Math.min(meta.maxLevel, t.level)) : (p.levels[gameId] ?? 1);
+    const effPair = gameId === 'ses' && t?.pairKey ? t.pairKey : p.prefs.confusablePair;
     const r = generateSingleChoiceRound({
       gameId,
-      level: p.levels[gameId] ?? 1,
-      confusablePair: p.prefs.confusablePair,
+      level: effLevel,
+      confusablePair: effPair,
       kategoriMode: p.prefs.kategoriGameMode,
       kategoriFilter: p.prefs.kategoriFilter,
       bagScope: p.id,

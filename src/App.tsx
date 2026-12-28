@@ -3,12 +3,12 @@ import { RefreshCw, WifiOff } from 'lucide-react';
 import {
   STORAGE_KEY,
   applyHomeProgramToProfile,
-  loadProfiles,
+  applyProfilePatch,
+  loadProfilesResult,
+  mutateProfilesInStorage,
   recordDinleOutcome,
   recordRoundOutcome,
-  saveProfiles,
 } from '@/engine/storage';
-import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
 import { GAME_CATALOG } from '@/data/activities';
 import { decodeHomeProgram } from '@/engine/homeProgram';
 import { loadVoiceSettings, saveVoiceSettings, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
@@ -31,8 +31,20 @@ import { MethodologyScreen } from '@/components/MethodologyScreen';
 import { LandingScreen } from '@/components/LandingScreen';
 
 const ACTIVE_KEY = 'dbo_active_profile_v1';
+const TAB_ACTIVE_KEY = 'dbo_tab_active_profile_v1';
 
+/**
+ * Sekme-içi aktif profil okuma:
+ * Önce bu sekmeye özel sessionStorage okunur (yenilemede kendi çocuğunu korur,
+ * başka sekmede seçilen çocuğa kaymaz); yalnız yeni sekmede localStorage varsayılanı kullanılır.
+ */
 function readActiveId(profiles: Profile[]): string | null {
+  try {
+    const tabId = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(TAB_ACTIVE_KEY) : null;
+    if (tabId && profiles.some((p) => p.id === tabId)) return tabId;
+  } catch {
+    // ignore
+  }
   try {
     const id = localStorage.getItem(ACTIVE_KEY);
     return id && profiles.some((p) => p.id === id) ? id : null;
@@ -85,6 +97,14 @@ function scrollToHash(hash: string, smooth: boolean): boolean {
 
 function persistActiveId(id: string | null) {
   try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (id) sessionStorage.setItem(TAB_ACTIVE_KEY, id);
+      else sessionStorage.removeItem(TAB_ACTIVE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  try {
     if (id) localStorage.setItem(ACTIVE_KEY, id);
     else localStorage.removeItem(ACTIVE_KEY);
   } catch {
@@ -103,7 +123,8 @@ function pickResumeProfile(profiles: Profile[], activeId: string | null): Profil
 }
 
 export default function App() {
-  const [profiles, setProfilesState] = useState<Profile[]>(() => loadProfiles());
+  const [initialLoad] = useState(() => loadProfilesResult());
+  const [profiles, setProfilesState] = useState<Profile[]>(initialLoad.profiles);
   const profilesRef = useRef(profiles);
   // Açılış: adres + kayıtlı aktif kişi birlikte çözülür (kişi yoksa ilk kayıtlı kişi seçilir)
   const [boot] = useState(() => {
@@ -117,6 +138,7 @@ export default function App() {
   const [route, setRoute] = useState<Route>(boot.route);
   const routeRef = useRef(route);
   const [voice, setVoice] = useState<VoiceSettings>(() => loadVoiceSettings());
+  const [activeTask, setActiveTask] = useState<HomeProgramItem | null>(null);
   const [programOpen, setProgramOpen] = useState(false);
   const [pendingProgram, setPendingProgram] = useState<HomeProgram | null>(null);
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
@@ -125,15 +147,27 @@ export default function App() {
 
   /* ----------------------------- Kalıcı durum ----------------------------- */
 
-  const commit = useCallback(
-    (next: Profile[]) => {
-      profilesRef.current = next;
-      setProfilesState(next);
-      try {
-        saveProfiles(next);
-      } catch {
+  // Bozuk depo tespit edilirse kullanıcıyı uyar (ham veri yedeklendi, üzerine yazılmaz)
+  useEffect(() => {
+    if (initialLoad.status === 'corrupt') {
+      showToast('Kayıtlı veride bozulma tespit edildi; mevcut ham veri yedeklendi ve üzerine yazılmadı.', 5000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const mutateProfiles = useCallback(
+    (updater: (current: Profile[]) => Profile[]) => {
+      const res = mutateProfilesInStorage(updater, profilesRef.current);
+      if (res.saveError === 'corrupt') {
+        showToast('Depo bozuk olduğu için üzerine yazılmadı; yedek indirip tarayıcı verisini temizleyin.', 4800);
+        return res;
+      }
+      if (res.saveError === 'quota') {
         showToast('Cihaz depolama alanı dolu; yedek indirip eski kayıtları temizleyin.', 4200);
       }
+      profilesRef.current = res.profiles;
+      setProfilesState(res.profiles);
+      return res;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -169,6 +203,7 @@ export default function App() {
       }
       routeRef.current = g.route;
       setRoute(g.route);
+      if (g.route.name !== 'game') setActiveTask(null);
     },
     [setActiveId]
   );
@@ -267,6 +302,7 @@ export default function App() {
       if (path !== routePath(routeRef.current)) {
         stopAllAudio();
         setProgramOpen(false);
+        if (g.route.name !== 'game') setActiveTask(null);
         routeRef.current = g.route;
         setRoute(g.route);
       }
@@ -275,17 +311,15 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, [setActiveId]);
 
-  // Çoklu sekme eşitlemesi (P0-03): başka sekmede yapılan profil değişikliklerini anında yansıt
+  // Çoklu sekme eşitlemesi: YALNIZ STORAGE_KEY izlenir; ACTIVE_KEY başka sekmenin açık oturumunu asla değiştirmez
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY) {
-        const latest = loadProfiles();
-        profilesRef.current = latest;
-        setProfilesState(latest);
-      } else if (e.key === ACTIVE_KEY) {
-        const nextActive = readActiveId(profilesRef.current);
-        activeIdRef.current = nextActive;
-        setActiveIdState(nextActive);
+        const res = loadProfilesResult();
+        if (res.status === 'ok' || res.status === 'missing') {
+          profilesRef.current = res.profiles;
+          setProfilesState(res.profiles);
+        }
       }
     };
     window.addEventListener('storage', onStorage);
@@ -293,18 +327,18 @@ export default function App() {
   }, []);
 
   /**
-   * Çoklu sekme güvenli tekil profil güncellemesi (P0-03):
-   * Diske yazmadan önce güncel localStorage listesini okuyup yalnız hedef profili günceller;
-   * başka sekmede oluşturulan kişiyi silmez, silinen kişiyi geri getirmez.
+   * Çoklu sekme güvenli tekil profil güncellemesi:
+   * - Hedef id başka sekmede silindiyse no-op (diriltmez).
+   * - Depo kapalıysa bellek listesi korunur.
    */
   const updateProfileById = useCallback(
     (id: string, fn: (p: Profile) => Profile) => {
-      const fresh = loadProfiles();
-      const source = fresh.length > 0 || profilesRef.current.length === 0 ? fresh : profilesRef.current;
-      if (!source.some((p) => p.id === id)) return;
-      commit(source.map((p) => (p.id === id ? fn(p) : p)));
+      mutateProfiles((current) => {
+        if (!current.some((p) => p.id === id)) return current;
+        return current.map((p) => (p.id === id ? fn(p) : p));
+      });
     },
-    [commit]
+    [mutateProfiles]
   );
 
   const updateActive = useCallback(
@@ -315,50 +349,66 @@ export default function App() {
     [updateProfileById]
   );
 
-  const recordRound = useCallback(
-    (gameId: GameId, outcome: RoundOutcome): boolean => {
-      const id = activeIdRef.current;
-      const fresh = loadProfiles();
-      const source = fresh.length > 0 ? fresh : profilesRef.current;
-      const p = source.find((x) => x.id === id);
-      if (!p) return false;
-      const playedLevel = p.levels[gameId] ?? 1;
-      const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome);
-      commit(source.map((x) => (x.id === p.id ? updated : x)));
-      if (p.activeProgram) {
-        for (const it of p.activeProgram.items) {
-          if (it.gameId !== gameId) continue;
-          if (GAME_CATALOG[gameId].maxLevel > 1 && it.level !== playedLevel) continue;
-          if (gameId === 'ses' && it.pairKey && it.pairKey !== p.prefs.confusablePair) continue;
-          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, it.gameId);
+  const recordRoundForProfile = useCallback(
+    (profileId: string, gameId: GameId, outcome: RoundOutcome, task?: HomeProgramItem | null): boolean => {
+      let didLevelUp = false;
+      mutateProfiles((current) => {
+        const p = current.find((x) => x.id === profileId);
+        if (!p) return current;
+        const isBoundTask = Boolean(task && task.gameId === gameId);
+        const playedLevel = isBoundTask ? task!.level : (p.levels[gameId] ?? 1);
+        const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome, {
+          suppressAutoLevelUp: isBoundTask,
+        });
+        didLevelUp = leveledUp;
+        if (p.activeProgram) {
+          if (isBoundTask) {
+            bumpProgramProgress(p.id, p.activeProgram.id, task!.itemId ?? task!.gameId, p.activeProgram);
+          } else {
+            for (const it of p.activeProgram.items) {
+              if (it.gameId !== gameId) continue;
+              if (GAME_CATALOG[gameId].maxLevel > 1 && it.level !== playedLevel) continue;
+              if (gameId === 'ses' && it.pairKey && it.pairKey !== p.prefs.confusablePair) continue;
+              bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, p.activeProgram);
+            }
+          }
         }
-      }
-      return leveledUp;
+        return current.map((x) => (x.id === p.id ? updated : x));
+      });
+      return didLevelUp;
     },
-    [commit]
+    [mutateProfiles]
   );
 
-  const recordDinle = useCallback(
-    (mode: DinleMode, outcome: RoundOutcome): boolean => {
-      const id = activeIdRef.current;
-      const fresh = loadProfiles();
-      const source = fresh.length > 0 ? fresh : profilesRef.current;
-      const p = source.find((x) => x.id === id);
-      if (!p) return false;
-      const playedLevel = p.dinleProgress[mode].level;
-      const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome);
-      commit(source.map((x) => (x.id === p.id ? updated : x)));
-      if (p.activeProgram) {
-        for (const it of p.activeProgram.items) {
-          if (it.gameId !== 'dinle') continue;
-          if (it.mode && it.mode !== mode) continue;
-          if (it.level !== playedLevel) continue;
-          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, it.gameId);
+  const recordDinleForProfile = useCallback(
+    (profileId: string, mode: DinleMode, outcome: RoundOutcome, task?: HomeProgramItem | null): boolean => {
+      let didLevelUp = false;
+      mutateProfiles((current) => {
+        const p = current.find((x) => x.id === profileId);
+        if (!p) return current;
+        const isBoundTask = Boolean(task && task.gameId === 'dinle' && (!task.mode || task.mode === mode));
+        const playedLevel = isBoundTask ? task!.level : p.dinleProgress[mode].level;
+        const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome, {
+          suppressAutoLevelUp: isBoundTask,
+        });
+        didLevelUp = leveledUp;
+        if (p.activeProgram) {
+          if (isBoundTask) {
+            bumpProgramProgress(p.id, p.activeProgram.id, task!.itemId ?? task!.gameId, p.activeProgram);
+          } else {
+            for (const it of p.activeProgram.items) {
+              if (it.gameId !== 'dinle') continue;
+              if (it.mode && it.mode !== mode) continue;
+              if (it.level !== playedLevel) continue;
+              bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, p.activeProgram);
+            }
+          }
         }
-      }
-      return leveledUp;
+        return current.map((x) => (x.id === p.id ? updated : x));
+      });
+      return didLevelUp;
     },
-    [commit]
+    [mutateProfiles]
   );
 
   /* ----------------------------- #program=... yakalama ----------------------------- */
@@ -456,29 +506,19 @@ export default function App() {
   };
 
   const playFromMenu = (gameId: GameId, item?: HomeProgramItem) => {
+    setActiveTask(item ?? null);
     if (item) {
       if (gameId === 'dinle') {
         const mode: DinleMode = item.mode === 'bahce' ? 'bahce' : 'koy';
-        const lvl = Math.max(1, Math.min(DINLE_MAX_LEVEL[mode], item.level));
         updateActive((p) => ({
           ...p,
           prefs: { ...p.prefs, dinleMode: mode },
-          levels: { ...p.levels, dinle: lvl },
-          dinleProgress: {
-            ...p.dinleProgress,
-            [mode]: { ...p.dinleProgress[mode], level: lvl },
-          },
         }));
-      } else {
-        const maxL = GAME_CATALOG[gameId].maxLevel;
-        const lvl = Math.max(1, Math.min(maxL, item.level));
+      } else if (gameId === 'ses' && item.pairKey) {
+        const pairKey = item.pairKey;
         updateActive((p) => ({
           ...p,
-          levels: { ...p.levels, [gameId]: lvl },
-          prefs:
-            gameId === 'ses' && item.pairKey
-              ? { ...p.prefs, confusablePair: item.pairKey }
-              : p.prefs,
+          prefs: { ...p.prefs, confusablePair: pairKey },
         }));
       }
     }
@@ -533,8 +573,7 @@ export default function App() {
           navigate({ name: 'home' });
         }}
         onCreate={(p) => {
-          const fresh = loadProfiles();
-          commit([...fresh, p]);
+          mutateProfiles((current) => [...current, p]);
           if (pendingProgram) {
             setPendingTarget(p.id);
           } else {
@@ -542,19 +581,21 @@ export default function App() {
             navigate({ name: 'home' });
           }
         }}
-        onUpdate={(p) => updateProfileById(p.id, () => p)}
+        onUpdate={(id, patch) => updateProfileById(id, (prev) => applyProfilePatch(prev, patch))}
         onDelete={(id) => {
-          const fresh = loadProfiles();
-          const target = fresh.find((x) => x.id === id);
-          if (target?.activeProgram) clearProgramProgress(id, target.activeProgram.id);
-          commit(fresh.filter((p) => p.id !== id));
+          mutateProfiles((current) => {
+            const target = current.find((x) => x.id === id);
+            if (target?.activeProgram) clearProgramProgress(id, target.activeProgram.id);
+            return current.filter((p) => p.id !== id);
+          });
           if (activeIdRef.current === id) setActiveId(null);
         }}
         onImport={(list) => {
-          const fresh = loadProfiles();
-          const byId = new Map(fresh.map((p) => [p.id, p]));
-          for (const p of list) byId.set(p.id, p);
-          commit(Array.from(byId.values()));
+          mutateProfiles((current) => {
+            const byId = new Map(current.map((p) => [p.id, p]));
+            for (const p of list) byId.set(p.id, p);
+            return Array.from(byId.values());
+          });
         }}
         onOpenMethodology={() => navigate({ name: 'method' })}
         onBackToLanding={() => navigate({ name: 'landing' })}
@@ -571,22 +612,47 @@ export default function App() {
       />
     );
   } else if (view.name === 'ling6') {
-    content = <Ling6Screen profile={profile} onBack={goHome} onUpdateProfile={updateActive} />;
+    const pid = profile.id;
+    content = (
+      <Ling6Screen
+        key={`ling6-${pid}`}
+        profile={profile}
+        onBack={goHome}
+        onUpdateProfile={(fn) => updateProfileById(pid, fn)}
+      />
+    );
   } else if (view.name === 'summary') {
-    content = <SummaryScreen profile={profile} onBack={goHome} />;
+    content = <SummaryScreen key={`summary-${profile.id}`} profile={profile} onBack={goHome} />;
   } else if (view.name === 'game') {
     const gameId = view.gameId;
-    const bridge = { profile, onBack: goHome, onRecord: recordRound, onRecordDinle: recordDinle, onUpdateProfile: updateActive };
+    const pid = profile.id;
+    const boundTask = activeTask && activeTask.gameId === gameId ? activeTask : null;
+    const bridge = {
+      profile,
+      activeTask: boundTask,
+      onBack: goHome,
+      onRecord: (gid: GameId, outcome: RoundOutcome) => recordRoundForProfile(pid, gid, outcome, boundTask),
+      onRecordDinle: (mode: DinleMode, outcome: RoundOutcome) => recordDinleForProfile(pid, mode, outcome, boundTask),
+      onUpdateProfile: (fn: (p: Profile) => Profile) => updateProfileById(pid, fn),
+    };
     if (gameId === 'kesfet') {
-      content = <KesfetScreen key={gameId} voice={voice} onBack={goHome} />;
+      content = <KesfetScreen key={`${gameId}-${pid}`} voice={voice} onBack={goHome} />;
     } else if (gameId === 'ktgt') {
-      content = <KategoriKesfetScreen key={gameId} profile={profile} voice={voice} onBack={goHome} onUpdateProfile={updateActive} />;
+      content = (
+        <KategoriKesfetScreen
+          key={`${gameId}-${pid}`}
+          profile={profile}
+          voice={voice}
+          onBack={goHome}
+          onUpdateProfile={(fn) => updateProfileById(pid, fn)}
+        />
+      );
     } else if (gameId === 'bellek') {
-      content = <MemoryGame key={gameId} {...bridge} voice={voice} />;
+      content = <MemoryGame key={`${gameId}-${pid}`} {...bridge} voice={voice} />;
     } else if (gameId === 'dinle') {
-      content = <DinleVeYapGame key={gameId} {...bridge} voice={voice} />;
+      content = <DinleVeYapGame key={`${gameId}-${pid}`} {...bridge} voice={voice} />;
     } else {
-      content = <SingleChoiceGame key={gameId} {...bridge} gameId={gameId as SingleChoiceGameId} voice={voice} />;
+      content = <SingleChoiceGame key={`${gameId}-${pid}`} {...bridge} gameId={gameId as SingleChoiceGameId} voice={voice} />;
     }
   }
 

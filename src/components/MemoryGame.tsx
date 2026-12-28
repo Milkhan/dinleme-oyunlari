@@ -30,6 +30,8 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
   profileRef.current = profile;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  const taskRef = useRef(props.activeTask ?? null);
+  taskRef.current = props.activeTask ?? null;
 
   const [round, setRound] = useState<MemoryRound | null>(null);
   const [phase, setPhase] = useState<Phase>('listening');
@@ -80,7 +82,9 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
 
   const newRound = useCallback(() => {
     const p = profileRef.current;
-    const r = generateMemoryRound(p.levels.bellek ?? 1);
+    const t = taskRef.current;
+    const effLevel = t ? Math.max(1, Math.min(meta.maxLevel, t.level)) : (p.levels.bellek ?? 1);
+    const r = generateMemoryRound(effLevel);
     hadMistake.current = false;
     repeatCount.current = 0;
     setRound(r);

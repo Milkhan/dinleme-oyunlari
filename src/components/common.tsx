@@ -3,7 +3,7 @@ import { ArrowLeft, Eye, EyeOff, Star, Trophy, Volume2, X } from 'lucide-react';
 import { TimerRegistry } from '@/engine/timers';
 import { stopAllAudio } from '@/audio/audioEngine';
 import { ERBER_LABELS } from '@/data/activities';
-import type { DinleMode, ErberStage, GameId, Profile } from '@/types/game';
+import type { DinleMode, ErberStage, GameId, HomeProgramItem, Profile } from '@/types/game';
 
 /* ------------------------------------------------------------------ */
 /* Ortak tipler                                                         */
@@ -17,6 +17,7 @@ export interface RoundOutcome {
 /** Oyun ekranlarının App'ten aldığı ortak bağlantılar */
 export interface GameBridge {
   profile: Profile;
+  activeTask?: HomeProgramItem | null;
   onBack: () => void;
   /** Turu kaydeder; seviye atlandıysa true döner */
   onRecord: (gameId: GameId, outcome: RoundOutcome) => boolean;

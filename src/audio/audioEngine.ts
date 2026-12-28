@@ -11,6 +11,16 @@ const audioBufferCache = new Map<string, AudioBuffer>();
 let playbackSession = 0;
 let activeAbort: AbortController | null = null;
 let pendingTtsTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingSessionTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function scheduleSessionTimer(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+  const id = setTimeout(() => {
+    pendingSessionTimers.delete(id);
+    fn();
+  }, ms);
+  pendingSessionTimers.add(id);
+  return id;
+}
 
 async function loadStaticAudioManifest(): Promise<Record<string, string>> {
   if (!staticManifestPromise) {
@@ -162,6 +172,8 @@ export function stopAllAudio(): void {
     clearTimeout(pendingTtsTimer);
     pendingTtsTimer = null;
   }
+  for (const tid of pendingSessionTimers) clearTimeout(tid);
+  pendingSessionTimers.clear();
   for (const node of activeNodes) {
     try {
       node.stop();
@@ -182,6 +194,20 @@ export function stopAllAudio(): void {
 function beginSession(): { id: number; signal: AbortSignal } {
   playbackSession += 1;
   if (activeAbort) activeAbort.abort();
+  for (const tid of pendingSessionTimers) clearTimeout(tid);
+  pendingSessionTimers.clear();
+  if (pendingTtsTimer !== null) {
+    clearTimeout(pendingTtsTimer);
+    pendingTtsTimer = null;
+  }
+  for (const node of activeNodes) {
+    try {
+      node.stop();
+    } catch {
+      // ignore
+    }
+  }
+  activeNodes.clear();
   const ac = new AbortController();
   activeAbort = ac;
   return { id: playbackSession, signal: ac.signal };
@@ -275,47 +301,49 @@ export function playSuccessChime(): void {
   });
 }
 
+function startFilteredNoiseNode(ctx: AudioContext, gainLevel: number, durationSec: number): AudioBufferSourceNode {
+  const frameCount = ctx.sampleRate * 2;
+  const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < frameCount; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.loop = true;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 2500;
+
+  const gain = ctx.createGain();
+  const t = ctx.currentTime;
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(gainLevel, t + 0.3);
+  gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
+  gain.gain.linearRampToValueAtTime(0, t + durationSec);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+
+  activeNodes.add(src);
+  src.onended = () => activeNodes.delete(src);
+  src.start(t);
+  src.stop(t + durationSec + 0.1);
+  return src;
+}
+
 export function playFilteredNoise(gainLevel: number, durationSec: number): void {
   const sessionAtCall = playbackSession;
-  const startNoise = (ctx: AudioContext) => {
-    if (sessionAtCall !== playbackSession) return;
-    const frameCount = ctx.sampleRate * 2;
-    const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < frameCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 2500;
-
-    const gain = ctx.createGain();
-    const t = ctx.currentTime;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(gainLevel, t + 0.3);
-    gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
-    gain.gain.linearRampToValueAtTime(0, t + durationSec);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-
-    activeNodes.add(src);
-    src.onended = () => activeNodes.delete(src);
-    src.start(t);
-    src.stop(t + durationSec + 0.1);
-  };
-
   const ctx = getAudioContext();
   if (ctx.state === 'suspended') {
-    void ctx.resume().then(() => startNoise(ctx));
+    void ctx.resume().then(() => {
+      if (sessionAtCall === playbackSession) startFilteredNoiseNode(ctx, gainLevel, durationSec);
+    });
   } else {
-    startNoise(ctx);
+    startFilteredNoiseNode(ctx, gainLevel, durationSec);
   }
 }
 
@@ -341,12 +369,41 @@ export async function playSfx(id: string, fallbackText?: string): Promise<Speech
 export function getTurkishVoices(): SpeechSynthesisVoice[] {
   try {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
-    return window.speechSynthesis
+    const all = window.speechSynthesis
       .getVoices()
       .filter((v) => v.lang && v.lang.toLowerCase().replace('_', '-').startsWith('tr'));
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return all.filter((v) => v.localService);
+    }
+    return all;
   } catch {
     return [];
   }
+}
+
+function waitForTurkishVoices(timeoutMs = 150): Promise<SpeechSynthesisVoice[]> {
+  const immediate = getTurkishVoices();
+  if (immediate.length > 0) return Promise.resolve(immediate);
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', done);
+      } catch {
+        // ignore
+      }
+      resolve(getTurkishVoices());
+    };
+    try {
+      window.speechSynthesis.addEventListener?.('voiceschanged', done);
+    } catch {
+      // ignore
+    }
+    scheduleSessionTimer(done, timeoutMs);
+  });
 }
 
 export function detectSingleChannelOutput(): boolean {
@@ -531,6 +588,231 @@ export async function speakText(
   return speakTextInternal(text, settings, sessionId, signal);
 }
 
+async function speakViaWebSpeech(
+  rawText: string,
+  settings: VoiceSettings,
+  sessionId: number,
+  onStart?: () => void
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const voices = await waitForTurkishVoices(150);
+  if (sessionId !== playbackSession || voices.length === 0) return false;
+
+  return new Promise((resolve) => {
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(rawText);
+      u.lang = 'tr-TR';
+      u.rate = settings.rate;
+      u.pitch = 1;
+      u.volume = 1;
+      const chosen = voices.find((v) => v.name === settings.voiceName) ?? voices[0];
+      if (chosen) u.voice = chosen;
+
+      let started = false;
+      let finished = false;
+      const finish = (ok: boolean) => {
+        if (finished) return;
+        finished = true;
+        resolve(ok);
+      };
+
+      u.onstart = () => {
+        if (sessionId !== playbackSession) {
+          finish(false);
+          return;
+        }
+        started = true;
+        onStart?.();
+      };
+      u.onend = () => finish(started && sessionId === playbackSession);
+      u.onerror = () => finish(false);
+
+      pendingTtsTimer = setTimeout(() => {
+        pendingTtsTimer = null;
+        if (sessionId !== playbackSession) {
+          finish(false);
+          return;
+        }
+        window.speechSynthesis.speak(u);
+        // 500 ms içinde başlamazsa (çevrimdışı sessiz TTS) yedeğe düş
+        scheduleSessionTimer(() => {
+          if (!started && !finished) {
+            try {
+              window.speechSynthesis.cancel();
+            } catch {
+              // ignore
+            }
+            finish(false);
+          }
+        }, 500);
+      }, 60);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function resolveStaticBuffersForText(
+  text: string,
+  sessionId: number,
+  signal: AbortSignal
+): Promise<AudioBuffer[] | null> {
+  const fullKey = normalizeSpeechKey(text);
+  const manifest = await loadStaticAudioManifest();
+  if (sessionId !== playbackSession) return null;
+
+  const tryKeys = async (keys: string[]): Promise<AudioBuffer[] | null> => {
+    const urls: string[] = [];
+    for (const k of keys) {
+      const u = manifest[k];
+      if (!u) return null;
+      urls.push(u);
+    }
+    const bufs: AudioBuffer[] = [];
+    for (const u of urls) {
+      const b = await fetchAudioBuffer(u, signal);
+      if (!b || sessionId !== playbackSession) return null;
+      bufs.push(b);
+    }
+    return bufs.length > 0 ? bufs : null;
+  };
+
+  const full = await tryKeys([fullKey]);
+  if (full) return full;
+  const tokens = fullKey.split(' ').filter(Boolean);
+  if (tokens.length > 1) return tryKeys(tokens);
+  return null;
+}
+
+export type NoiseWordResult = 'started' | 'failed' | 'cancelled';
+
+/**
+ * Tek oturumlu Gürültüde Dinle oynatıcısı (P1-07 & P1-08):
+ * - Gürültü ve sözcük aynı playbackSession içinde yürür (birbirini iptal etmez).
+ * - onSpeechStart yalnız sözcük gerçekten başlarken çağrılır (çözülme sırasında erken puan yok).
+ * - Hata durumunda gürültü durur ve 'failed' döner (oyun kilitlenmez).
+ */
+export async function playNoiseWithWord(
+  text: string,
+  noiseGain: number,
+  settings: VoiceSettings = loadVoiceSettings(),
+  onSpeechStart?: () => void
+): Promise<NoiseWordResult> {
+  const { id: sessionId, signal } = beginSession();
+  const ctx = await ensureAudioReady();
+  if (sessionId !== playbackSession) return 'cancelled';
+
+  const leadSec = 0.8;
+  const noiseStartTime = ctx.currentTime;
+  const noiseNode = startFilteredNoiseNode(ctx, noiseGain, 4.5);
+
+  // Konuşma tamponunu önceden hazırla (önce kullanıcı kaydı, yoksa statik MP3)
+  let buffers: Array<{ buffer: AudioBuffer; startSec: number; endSec: number }> | null = null;
+  const fullKey = normalizeSpeechKey(text);
+
+  if (settings.useRecorded) {
+    const rec = await getVoiceClip(fullKey);
+    if (sessionId !== playbackSession) return 'cancelled';
+    if (rec) {
+      try {
+        const res = await analyzeAndTrimClip(rec, fullKey);
+        if (sessionId !== playbackSession) return 'cancelled';
+        buffers = [{ buffer: res.buffer, startSec: res.startSec, endSec: res.endSec }];
+      } catch {
+        buffers = null;
+      }
+    }
+  }
+
+  if (!buffers && !settings.syllabify && !settings.overrides[text]) {
+    const stat = await resolveStaticBuffersForText(text, sessionId, signal);
+    if (sessionId !== playbackSession) return 'cancelled';
+    if (stat) {
+      buffers = stat.map((b) => ({ buffer: b, startSec: 0, endSec: b.duration }));
+    }
+  }
+
+  const elapsedSec = Math.max(0, ctx.currentTime - noiseStartTime);
+  const remainSec = Math.max(0, leadSec - elapsedSec);
+
+  if (buffers && buffers.length > 0) {
+    const playAt = ctx.currentTime + remainSec + 0.02;
+    scheduleSessionTimer(() => {
+      if (sessionId === playbackSession) onSpeechStart?.();
+    }, Math.round(remainSec * 1000));
+
+    return new Promise<NoiseWordResult>((resolve) => {
+      if (sessionId !== playbackSession) {
+        resolve('cancelled');
+        return;
+      }
+      let offset = playAt;
+      let lastNode: AudioBufferSourceNode | null = null;
+      for (const item of buffers!) {
+        const dur = Math.max(0.08, item.endSec - item.startSec);
+        const src = ctx.createBufferSource();
+        src.buffer = item.buffer;
+        src.connect(ctx.destination);
+        activeNodes.add(src);
+        src.onended = () => {
+          activeNodes.delete(src);
+          if (src === lastNode) {
+            try {
+              noiseNode.stop(ctx.currentTime + 0.45);
+            } catch {
+              // ignore
+            }
+            resolve(sessionId === playbackSession ? 'started' : 'cancelled');
+          }
+        };
+        src.start(offset, item.startSec, dur);
+        offset += dur + 0.04;
+        lastNode = src;
+      }
+    });
+  }
+
+  // Tampon yoksa (heceleme / özel telaffuz): kalan giriş süresini bekle, TTS dene, olmazsa statik MP3'e düş
+  if (remainSec > 0) {
+    await new Promise<void>((r) => scheduleSessionTimer(r, Math.round(remainSec * 1000)));
+  }
+  if (sessionId !== playbackSession) return 'cancelled';
+
+  const raw = settings.overrides[text] ?? (settings.syllabify ? syllabifyTurkish(text) : text);
+  const ttsOk = await speakViaWebSpeech(raw, settings, sessionId, onSpeechStart);
+  if (sessionId !== playbackSession) return 'cancelled';
+  if (ttsOk) {
+    try {
+      noiseNode.stop(ctx.currentTime + 0.4);
+    } catch {
+      // ignore
+    }
+    return 'started';
+  }
+
+  // TTS başarısız -> statik MP3 son çare yedeği
+  const fallbackStat = await resolveStaticBuffersForText(text, sessionId, signal);
+  if (sessionId !== playbackSession) return 'cancelled';
+  if (fallbackStat) {
+    onSpeechStart?.();
+    const ok = await playBuffersSequentially(fallbackStat, sessionId, 0.04);
+    try {
+      noiseNode.stop(ctx.currentTime + 0.4);
+    } catch {
+      // ignore
+    }
+    return ok ? 'started' : 'cancelled';
+  }
+
+  try {
+    noiseNode.stop();
+  } catch {
+    // ignore
+  }
+  return 'failed';
+}
+
 async function speakTextInternal(
   text: string,
   settings: VoiceSettings,
@@ -554,35 +836,14 @@ async function speakTextInternal(
   }
   if (sessionId !== playbackSession) return 'tts-demo';
 
-  // 3. Katman Fallback: Tarayıcı Web Speech API
-  return new Promise((resolve) => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const raw = settings.overrides[text] ?? (settings.syllabify ? syllabifyTurkish(text) : text);
-        const u = new SpeechSynthesisUtterance(raw);
-        u.lang = 'tr-TR';
-        u.rate = settings.rate;
-        u.pitch = 1;
-        u.volume = 1;
-        const voices = getTurkishVoices();
-        const chosen = voices.find((v) => v.name === settings.voiceName) ?? voices[0];
-        if (chosen) u.voice = chosen;
-        u.onend = () => resolve('tts-demo');
-        u.onerror = () => resolve('tts-demo');
-        pendingTtsTimer = setTimeout(() => {
-          pendingTtsTimer = null;
-          if (sessionId === playbackSession) {
-            window.speechSynthesis.speak(u);
-          } else {
-            resolve('tts-demo');
-          }
-        }, 60);
-      } else {
-        resolve('tts-demo');
-      }
-    } catch {
-      resolve('tts-demo');
-    }
-  });
+  // 3. Katman: Tarayıcı Web Speech API (çevrimdışı/başarısızsa sessiz kalma, statik MP3'e düş)
+  const raw = settings.overrides[text] ?? (settings.syllabify ? syllabifyTurkish(text) : text);
+  const ttsOk = await speakViaWebSpeech(raw, settings, sessionId);
+  if (ttsOk || sessionId !== playbackSession) return 'tts-demo';
+
+  // Son çare: heceleme/override açıkken Türkçe TTS yoksa yine statik MP3 çal
+  if (await playStaticKeys([fullKey], sessionId, signal, 0.04)) return 'static-pack';
+  const tokens = fullKey.split(' ').filter(Boolean);
+  if (tokens.length > 1 && (await playStaticKeys(tokens, sessionId, signal, 0.05))) return 'static-pack';
+  return 'tts-demo';
 }

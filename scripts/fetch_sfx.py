@@ -192,7 +192,13 @@ def main() -> None:
         old = old_credits.get(item_id)
         old_src = (old.get("sourcePage", "") or old.get("source", "")) if old else ""
 
-        if item_id not in FORCE_REFRESH and old and out.exists() and "wikimedia.org" in old_src.lower():
+        if (
+            item_id not in FORCE_REFRESH
+            and old
+            and out.exists()
+            and "wikimedia.org" in old_src.lower()
+            and old.get("title") not in BLOCKED_TITLES
+        ):
             manifest[item_id] = f"/audio/sfx/{fname}"
             entry = dict(old)
             entry.setdefault("modifications", "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized")

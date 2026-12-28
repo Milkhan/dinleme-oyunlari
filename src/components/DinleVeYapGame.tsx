@@ -42,6 +42,8 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
   profileRef.current = profile;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  const taskRef = useRef(props.activeTask ?? null);
+  taskRef.current = props.activeTask ?? null;
 
   const [round, setRound] = useState<DinleRound | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
@@ -79,8 +81,14 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     timers.clearAll();
     stopAllAudio();
     const p = profileRef.current;
-    const mode: DinleMode = p.prefs.dinleMode === 'bahce' ? 'bahce' : 'koy';
-    const curLvl = p.dinleProgress?.[mode]?.level ?? 1;
+    const t = taskRef.current;
+    const mode: DinleMode =
+      t?.mode === 'bahce' || t?.mode === 'koy'
+        ? t.mode
+        : p.prefs.dinleMode === 'bahce'
+          ? 'bahce'
+          : 'koy';
+    const curLvl = t ? Math.max(1, Math.min(DINLE_MAX_LEVEL[mode], t.level)) : (p.dinleProgress?.[mode]?.level ?? 1);
     const r = generateDinleRound(curLvl, mode);
     hadMistake.current = false;
     repeatCount.current = 0;

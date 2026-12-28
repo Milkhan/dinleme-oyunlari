@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, ClipboardCheck, FileText, Mic, QrCode, SlidersHorizontal } from 'lucide-react';
 import { ERBER_LABELS, GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
 import { DINLE_MAX_LEVEL, DINLE_STARS_PER_LEVEL } from '@/engine/dinleVeYap';
 import type { DinleMode, ErberStage, GameId, HomeProgramItem, Profile } from '@/types/game';
-import { loadProgramProgress, type ProgramProgress } from '@/state/programProgress';
+import { loadProgramProgress, migrateProgramProgressOnce, type ProgramProgress } from '@/state/programProgress';
 import { routePath } from '@/router';
 import { ErberTags, StarProgress, cx } from '@/components/common';
 import { AppBar, AppBarTool } from '@/components/AppBar';
@@ -42,11 +42,17 @@ export function HomeMenu(props: {
   const order = profile.ageGroup === '0-3' ? MENU_ORDER_0_3 : MENU_ORDER_3_6;
   const visible = order.filter((id) => filter === 'all' || GAME_CATALOG[id].erberStages.includes(filter));
   const program = profile.activeProgram ?? null;
+  const [migratedTick, setMigratedTick] = useState(0);
+  useEffect(() => {
+    if (!program) return;
+    migrateProgramProgressOnce(profile.id, program);
+    setMigratedTick((t) => t + 1);
+  }, [profile.id, program]);
   const progress = useMemo(
     (): ProgramProgress => (program ? loadProgramProgress(profile.id, program.id) : {}),
-    // profil her güncellendiğinde (tur kaydı) yeniden okunur
+    // profil her güncellendiğinde (tur kaydı) veya tek seferlik göçte yeniden okunur
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [program, profile]
+    [program, profile, migratedTick]
   );
 
   return (
