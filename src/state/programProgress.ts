@@ -20,9 +20,20 @@ export function loadProgramProgress(profileId: string, programId: string): Progr
   }
 }
 
-export function bumpProgramProgress(profileId: string, programId: string, taskKey: string): ProgramProgress {
+export function bumpProgramProgress(
+  profileId: string,
+  programId: string,
+  taskKey: string,
+  legacyFallbackKey?: string
+): ProgramProgress {
   const cur = loadProgramProgress(profileId, programId);
-  const next: ProgramProgress = { ...cur, [taskKey]: (cur[taskKey] ?? 0) + 1 };
+  const baseVal =
+    cur[taskKey] !== undefined
+      ? cur[taskKey]
+      : legacyFallbackKey && cur[legacyFallbackKey] !== undefined
+        ? cur[legacyFallbackKey]
+        : 0;
+  const next: ProgramProgress = { ...cur, [taskKey]: baseVal + 1 };
   try {
     localStorage.setItem(key(profileId, programId), JSON.stringify(next));
   } catch {

@@ -23,10 +23,10 @@ Tüm 17 ses efekti Wikimedia Commons'tan alınmış, 1.5–2.3 sn aralığında 
 | `araba` | `araba.mp3` | `File:Speeding-car-horn doppler effect sample.ogg` | Magickallwiz | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | [Commons](https://commons.wikimedia.org/wiki/File:Speeding-car-horn_doppler_effect_sample.ogg) |
 | `saat` | `saat.mp3` | `File:Clock ticking.ogg` | natalie | Public domain | [Commons](https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg) |
 | `zil` | `zil.mp3` | `File:Doorbell-classic-dingdong.ogg` | Wikimedia Commons contributor | Public domain | [Commons](https://commons.wikimedia.org/wiki/File:Doorbell-classic-dingdong.ogg) |
-| `su` | `su.mp3` | `File:Water drops dripping.ogg` | ZooFari | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | [Commons](https://commons.wikimedia.org/wiki/File:Water_drops_dripping.ogg) |
+| `su` | `su.mp3` | `File:433589 jackthemurray stream-river-water-up-close.wav` | jackthemurray | [CC0](http://creativecommons.org/publicdomain/zero/1.0/deed.en) | [Commons](https://commons.wikimedia.org/wiki/File:433589_jackthemurray_stream-river-water-up-close.wav) |
 | `köpek` | `kopek.mp3` | `File:Barking of a dog 2.ogg` | Amada44 | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | [Commons](https://commons.wikimedia.org/wiki/File:Barking_of_a_dog_2.ogg) |
 | `kedi` | `kedi.mp3` | `File:Meow.ogg` | Dcrosby (English Wikipedia) | [CC BY-SA 3.0](http://creativecommons.org/licenses/by-sa/3.0/) | [Commons](https://commons.wikimedia.org/wiki/File:Meow.ogg) |
-| `inek` | `inek.mp3` | `File:Single Cow Moo.ogg` | MichaeltheFox8621 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | [Commons](https://commons.wikimedia.org/wiki/File:Single_Cow_Moo.ogg) |
+| `inek` | `inek.mp3` | `File:Mudchute cow 1.ogg` | Secretlondon | [CC BY-SA 3.0](http://creativecommons.org/licenses/by-sa/3.0/) | [Commons](https://commons.wikimedia.org/wiki/File:Mudchute_cow_1.ogg) |
 | `koyun` | `koyun.mp3` | `File:Sheep bleating.ogg` | earthcalling | Public domain | [Commons](https://commons.wikimedia.org/wiki/File:Sheep_bleating.ogg) |
 | `kuş` | `kus.mp3` | `File:Bird singing.ogg` | jc | Public domain | [Commons](https://commons.wikimedia.org/wiki/File:Bird_singing.ogg) |
 | `ördek` | `ordek.mp3` | `File:Anas platyrhynchos - Mallard - XC62258.ogg` | Jonathon Jongsma | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) | [Commons](https://commons.wikimedia.org/wiki/File:Anas_platyrhynchos_-_Mallard_-_XC62258.ogg) |

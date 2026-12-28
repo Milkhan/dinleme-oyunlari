@@ -1,6 +1,13 @@
 import { GAME_CATALOG } from '@/data/activities';
+import { CONFUSABLE_PAIRS } from '@/data/phonology';
 import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
 import type { DinleMode, GameId, HomeProgram } from '@/types/game';
+
+const VALID_PAIR_KEYS = new Set<string>([...CONFUSABLE_PAIRS.map((g) => g.key), 'mix']);
+
+function isOwnGameId(val: unknown): val is GameId {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(GAME_CATALOG, val);
+}
 
 function toBase64Url(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -24,39 +31,43 @@ export function encodeHomeProgram(program: HomeProgram): string {
 export function decodeHomeProgram(code: string): HomeProgram {
   const clean = code.trim().replace(/^#?program=/, '');
   const parsed = JSON.parse(fromBase64Url(clean)) as Partial<HomeProgram>;
-  if (!parsed || !parsed.title || !Array.isArray(parsed.items) || parsed.items.length === 0) {
+  if (!parsed || typeof parsed.title !== 'string' || !parsed.title.trim() || !Array.isArray(parsed.items) || parsed.items.length === 0) {
     throw new Error('Ev programı kodu geçersiz.');
   }
   const validItems = parsed.items.filter(
-    (it) => it && typeof it.gameId === 'string' && GAME_CATALOG[it.gameId as GameId]
+    (it) => it && typeof it === 'object' && isOwnGameId(it.gameId)
   );
   if (validItems.length === 0) {
     throw new Error('Ev programında geçerli etkinlik bulunamadı.');
   }
   return {
-    id: parsed.id || `hp_${Date.now()}`,
-    title: parsed.title.slice(0, 60),
-    therapistName: parsed.therapistName?.slice(0, 40),
-    createdAt: parsed.createdAt || new Date().toISOString(),
+    id: typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim().slice(0, 60) : `hp_${Date.now()}`,
+    title: parsed.title.trim().slice(0, 60),
+    therapistName: typeof parsed.therapistName === 'string' && parsed.therapistName.trim() ? parsed.therapistName.trim().slice(0, 40) : undefined,
+    createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
     ageGroup: parsed.ageGroup === '0-3' ? '0-3' : '3-6',
-    weeklyMinutesGoal: Math.max(5, Math.min(300, Number(parsed.weeklyMinutesGoal) || 30)),
+    weeklyMinutesGoal: Math.max(5, Math.min(300, Math.floor(Number(parsed.weeklyMinutesGoal)) || 30)),
     items: validItems.map((it, idx) => {
       const gid = it.gameId as GameId;
-      let mode = it.mode;
+      let mode = typeof it.mode === 'string' ? it.mode : undefined;
       let maxL = GAME_CATALOG[gid].maxLevel;
       if (gid === 'dinle') {
         const m: DinleMode = it.mode === 'bahce' || it.mode === 'sah' ? 'bahce' : 'koy';
         mode = m;
         maxL = DINLE_MAX_LEVEL[m];
       }
+      const pairKey =
+        gid === 'ses' && typeof it.pairKey === 'string' && VALID_PAIR_KEYS.has(it.pairKey)
+          ? it.pairKey
+          : undefined;
       return {
-        itemId: it.itemId || `task-${idx + 1}`,
+        itemId: typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`,
         gameId: gid,
         mode,
-        pairKey: it.pairKey,
+        pairKey,
         level: Math.max(1, Math.min(maxL, Math.floor(Number(it.level)) || 1)),
         targetRounds: Math.max(1, Math.min(20, Math.floor(Number(it.targetRounds)) || 4)),
-        note: it.note?.slice(0, 80),
+        note: typeof it.note === 'string' && it.note.trim() ? it.note.trim().slice(0, 80) : undefined,
       };
     }),
   };

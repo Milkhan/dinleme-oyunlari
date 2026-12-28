@@ -142,18 +142,26 @@ export function HomeProgramModal(props: {
 
   const copyLink = async () => {
     if (!shareUrl) return;
+    let ok = false;
     try {
       await navigator.clipboard.writeText(shareUrl);
+      ok = true;
     } catch {
       const ta = document.createElement('textarea');
       ta.value = shareUrl;
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand('copy');
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
       ta.remove();
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
   };
 
   const patch = (id: GameId, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...p } }));
@@ -285,17 +293,19 @@ export function HomeProgramModal(props: {
                             </select>
                           </label>
                         ) : null}
-                        <label className="field field--inline">
-                          <span className="field__label">Hedef tur</span>
-                          <input
-                            type="number"
-                            className="input input--sm"
-                            min={1}
-                            max={20}
-                            value={d.targetRounds}
-                            onChange={(e) => patch(id, { targetRounds: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })}
-                          />
-                        </label>
+                        {meta.scored ? (
+                          <label className="field field--inline">
+                            <span className="field__label">Hedef tur</span>
+                            <input
+                              type="number"
+                              className="input input--sm"
+                              min={1}
+                              max={20}
+                              value={d.targetRounds}
+                              onChange={(e) => patch(id, { targetRounds: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })}
+                            />
+                          </label>
+                        ) : null}
                         <label className="field field--inline field--grow">
                           <span className="field__label">Not</span>
                           <input className="input input--sm" maxLength={80} value={d.note} onChange={(e) => patch(id, { note: e.target.value })} placeholder="Örn. akşam yemeğinden sonra" />
@@ -401,7 +411,8 @@ export function ProgramPreview({ program }: { program: HomeProgram }) {
             <span className="muted">
               {it.gameId === 'dinle' && it.mode ? ` · ${it.mode === 'bahce' ? 'Bahçe' : 'Koy'}` : ''}
               {it.gameId === 'ses' && it.pairKey ? ` · ${it.pairKey === 'mix' ? 'Karışık' : it.pairKey.toUpperCase()}` : ''}
-              {GAME_CATALOG[it.gameId].maxLevel > 1 ? ` · Sv. ${it.level}` : ''} · {it.targetRounds} tur
+              {GAME_CATALOG[it.gameId].maxLevel > 1 ? ` · Sv. ${it.level}` : ''} ·{' '}
+              {GAME_CATALOG[it.gameId].scored ? `${it.targetRounds} tur` : 'serbest keşif'}
             </span>
             {it.note ? <span className="program-preview__note">{it.note}</span> : null}
           </li>

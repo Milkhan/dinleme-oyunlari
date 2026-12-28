@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import {
+  STORAGE_KEY,
   applyHomeProgramToProfile,
   loadProfiles,
   recordDinleOutcome,
   recordRoundOutcome,
   saveProfiles,
 } from '@/engine/storage';
+import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
+import { GAME_CATALOG } from '@/data/activities';
 import { decodeHomeProgram } from '@/engine/homeProgram';
 import { loadVoiceSettings, saveVoiceSettings, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
 import type { DinleMode, GameId, HomeProgram, HomeProgramItem, Profile } from '@/types/game';
@@ -272,9 +275,34 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, [setActiveId]);
 
+  // Çoklu sekme eşitlemesi (P0-03): başka sekmede yapılan profil değişikliklerini anında yansıt
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) {
+        const latest = loadProfiles();
+        profilesRef.current = latest;
+        setProfilesState(latest);
+      } else if (e.key === ACTIVE_KEY) {
+        const nextActive = readActiveId(profilesRef.current);
+        activeIdRef.current = nextActive;
+        setActiveIdState(nextActive);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  /**
+   * Çoklu sekme güvenli tekil profil güncellemesi (P0-03):
+   * Diske yazmadan önce güncel localStorage listesini okuyup yalnız hedef profili günceller;
+   * başka sekmede oluşturulan kişiyi silmez, silinen kişiyi geri getirmez.
+   */
   const updateProfileById = useCallback(
     (id: string, fn: (p: Profile) => Profile) => {
-      commit(profilesRef.current.map((p) => (p.id === id ? fn(p) : p)));
+      const fresh = loadProfiles();
+      const source = fresh.length > 0 || profilesRef.current.length === 0 ? fresh : profilesRef.current;
+      if (!source.some((p) => p.id === id)) return;
+      commit(source.map((p) => (p.id === id ? fn(p) : p)));
     },
     [commit]
   );
@@ -290,15 +318,19 @@ export default function App() {
   const recordRound = useCallback(
     (gameId: GameId, outcome: RoundOutcome): boolean => {
       const id = activeIdRef.current;
-      const p = profilesRef.current.find((x) => x.id === id);
+      const fresh = loadProfiles();
+      const source = fresh.length > 0 ? fresh : profilesRef.current;
+      const p = source.find((x) => x.id === id);
       if (!p) return false;
+      const playedLevel = p.levels[gameId] ?? 1;
       const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome);
-      commit(profilesRef.current.map((x) => (x.id === p.id ? updated : x)));
+      commit(source.map((x) => (x.id === p.id ? updated : x)));
       if (p.activeProgram) {
         for (const it of p.activeProgram.items) {
           if (it.gameId !== gameId) continue;
+          if (GAME_CATALOG[gameId].maxLevel > 1 && it.level !== playedLevel) continue;
           if (gameId === 'ses' && it.pairKey && it.pairKey !== p.prefs.confusablePair) continue;
-          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId);
+          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, it.gameId);
         }
       }
       return leveledUp;
@@ -309,15 +341,19 @@ export default function App() {
   const recordDinle = useCallback(
     (mode: DinleMode, outcome: RoundOutcome): boolean => {
       const id = activeIdRef.current;
-      const p = profilesRef.current.find((x) => x.id === id);
+      const fresh = loadProfiles();
+      const source = fresh.length > 0 ? fresh : profilesRef.current;
+      const p = source.find((x) => x.id === id);
       if (!p) return false;
+      const playedLevel = p.dinleProgress[mode].level;
       const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome);
-      commit(profilesRef.current.map((x) => (x.id === p.id ? updated : x)));
+      commit(source.map((x) => (x.id === p.id ? updated : x)));
       if (p.activeProgram) {
         for (const it of p.activeProgram.items) {
           if (it.gameId !== 'dinle') continue;
           if (it.mode && it.mode !== mode) continue;
-          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId);
+          if (it.level !== playedLevel) continue;
+          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId, it.gameId);
         }
       }
       return leveledUp;
@@ -421,18 +457,28 @@ export default function App() {
 
   const playFromMenu = (gameId: GameId, item?: HomeProgramItem) => {
     if (item) {
-      if (gameId === 'dinle' && (item.mode === 'koy' || item.mode === 'bahce')) {
-        const mode = item.mode;
+      if (gameId === 'dinle') {
+        const mode: DinleMode = item.mode === 'bahce' ? 'bahce' : 'koy';
+        const lvl = Math.max(1, Math.min(DINLE_MAX_LEVEL[mode], item.level));
         updateActive((p) => ({
           ...p,
           prefs: { ...p.prefs, dinleMode: mode },
-          levels: { ...p.levels, dinle: p.dinleProgress[mode].level },
+          levels: { ...p.levels, dinle: lvl },
+          dinleProgress: {
+            ...p.dinleProgress,
+            [mode]: { ...p.dinleProgress[mode], level: lvl },
+          },
         }));
-      } else if (gameId === 'ses' && item.pairKey) {
-        const pairKey = item.pairKey;
+      } else {
+        const maxL = GAME_CATALOG[gameId].maxLevel;
+        const lvl = Math.max(1, Math.min(maxL, item.level));
         updateActive((p) => ({
           ...p,
-          prefs: { ...p.prefs, confusablePair: pairKey },
+          levels: { ...p.levels, [gameId]: lvl },
+          prefs:
+            gameId === 'ses' && item.pairKey
+              ? { ...p.prefs, confusablePair: item.pairKey }
+              : p.prefs,
         }));
       }
     }
@@ -487,7 +533,8 @@ export default function App() {
           navigate({ name: 'home' });
         }}
         onCreate={(p) => {
-          commit([...profilesRef.current, p]);
+          const fresh = loadProfiles();
+          commit([...fresh, p]);
           if (pendingProgram) {
             setPendingTarget(p.id);
           } else {
@@ -497,11 +544,15 @@ export default function App() {
         }}
         onUpdate={(p) => updateProfileById(p.id, () => p)}
         onDelete={(id) => {
-          commit(profilesRef.current.filter((p) => p.id !== id));
+          const fresh = loadProfiles();
+          const target = fresh.find((x) => x.id === id);
+          if (target?.activeProgram) clearProgramProgress(id, target.activeProgram.id);
+          commit(fresh.filter((p) => p.id !== id));
           if (activeIdRef.current === id) setActiveId(null);
         }}
         onImport={(list) => {
-          const byId = new Map(profilesRef.current.map((p) => [p.id, p]));
+          const fresh = loadProfiles();
+          const byId = new Map(fresh.map((p) => [p.id, p]));
           for (const p of list) byId.set(p.id, p);
           commit(Array.from(byId.values()));
         }}

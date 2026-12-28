@@ -51,8 +51,8 @@ export const CLINICIAN_CONFIG: ClinicianConfig = {
   mode: 'portfolio',
   appName: 'Dinleme Becerisi Oyunları',
   appSubtitle: '0–6 yaş çocuklar için Türkçe ev ortamı dinleme etkinlikleri',
-  appVersion: '2.0.1',
-  dataVersion: '2026.12.2',
+  appVersion: '2.0.2',
+  dataVersion: '2026.12.3',
   author: {
     fullName: 'Melike Balcı',
     title: 'Uzman Odyolog',

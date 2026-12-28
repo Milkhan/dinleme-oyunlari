@@ -55,7 +55,9 @@ export function MethodologyScreen(props: { onBack: () => void }) {
           </div>
           <p className="muted small">
             Kayıt ilkesi: her turda yalnız <strong>ilk deneme</strong> doğru/yanlış sayılır; sesi yeniden dinletme ayrı
-            “tekrar” olarak tutulur. Böylece sınırsız deneme istatistiği şişirmez. Dört yıldızda bir seviye otomatik açılır.
+            “tekrar” olarak tutulur. Böylece sınırsız deneme istatistiği şişirmez. Genel etkinliklerde 4 yıldızda (Dinle
+            ve yap · Bahçe modunda 5 yıldızda) bir seviye otomatik açılır; Sık karışan sesler Seviye 4 (ilk ses / harf)
+            yetişkin seçimiyle açılır.
           </p>
         </section>
 

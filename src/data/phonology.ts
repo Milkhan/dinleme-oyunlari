@@ -200,7 +200,7 @@ export const CONFUSABLE_PAIRS: ConfusablePairGroup[] = [
     featureNote: 'Ötümsüz patlamalı · Çıkış yeri ayrımı',
     pairs: [
       [w('kaş', '🤨', 'eyebrow'), w('taş', '🪨', 'rock')],
-      [w('kaç', '🏃', 'run'), w('taç', '👑', 'crown')],
+      [w('kaç', '💨', 'dash'), w('taç', '👑', 'crown')],
       [w('kaban', '🧥', 'coat'), w('taban', '🦶', 'foot')],
       [w('kuş', '🐦', 'bird'), w('tuş', '🔘', 'button')],
     ],
@@ -213,7 +213,7 @@ export const CONFUSABLE_PAIRS: ConfusablePairGroup[] = [
     pairs: [
       [w('taç', '👑', 'crown'), w('taş', '🪨', 'rock')],
       [w('koç', '🐏', 'ram'), w('koş', '🏃', 'run')],
-      [w('kaç', '🏃', 'run'), w('kaş', '🤨', 'eyebrow')],
+      [w('kaç', '💨', 'dash'), w('kaş', '🤨', 'eyebrow')],
     ],
   },
   {

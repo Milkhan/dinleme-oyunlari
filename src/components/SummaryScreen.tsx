@@ -10,6 +10,12 @@ import { ErberTags, ScreenHeader, cx, formatDateTr, useToast, Toast } from '@/co
 
 type Audience = 'parent' | 'specialist';
 
+const LING6_COND_LABELS: Record<'free-field' | 'left' | 'right', string> = {
+  'free-field': 'Serbest alan',
+  left: 'Sol kulak',
+  right: 'Sağ kulak',
+};
+
 const STAGES: ErberStage[] = ['detection', 'discrimination', 'identification', 'comprehension'];
 
 export function SummaryScreen(props: { profile: Profile; onBack: () => void }) {
@@ -352,6 +358,7 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
               <thead>
                 <tr>
                   <th scope="col">Tarih</th>
+                  <th scope="col">Koşul</th>
                   <th scope="col">Mesafe</th>
                   {LING6_SPECS.map((s) => (
                     <th key={s.sound} scope="col" className="num">
@@ -370,6 +377,7 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
                   return (
                     <tr key={s.id}>
                       <th scope="row">{s.date}</th>
+                      <td>{LING6_COND_LABELS[s.condition] ?? 'Serbest alan'}</td>
                       <td>{s.distanceMeters} m</td>
                       {LING6_SPECS.map((sp) => {
                         const e = s.entries.find((x) => !x.isCatchTrial && x.sound === sp.sound);

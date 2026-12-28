@@ -1,6 +1,6 @@
 {
   "schema": "dinleme-oyunlari-sfx",
-  "version": 2,
+  "version": 3,
   "clips": {
     "araba": "/audio/sfx/araba.mp3",
     "saat": "/audio/sfx/saat.mp3",
@@ -30,7 +30,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Speeding-car-horn_doppler_effect_sample.ogg",
       "dur": "1.99s",
-      "sha1": "4b595f4d"
+      "sha1": "4b595f4d",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "saat",
@@ -41,7 +42,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg",
       "dur": "2.20s",
-      "sha1": "c3c24d48"
+      "sha1": "c3c24d48",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "zil",
@@ -52,18 +54,20 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Doorbell-classic-dingdong.ogg",
       "dur": "2.20s",
-      "sha1": "769e59ea"
+      "sha1": "769e59ea",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "su",
       "file": "su.mp3",
-      "title": "File:Water drops dripping.ogg",
-      "author": "ZooFari",
-      "license": "CC BY-SA 3.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-      "sourcePage": "https://commons.wikimedia.org/wiki/File:Water_drops_dripping.ogg",
+      "title": "File:433589 jackthemurray stream-river-water-up-close.wav",
+      "author": "jackthemurray",
+      "license": "CC0",
+      "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:433589_jackthemurray_stream-river-water-up-close.wav",
+      "modifications": "Trimmed to <=2.2s, mono 44.1kHz, loudness normalized",
       "dur": "2.20s",
-      "sha1": "8d0b63c4"
+      "sha1": "e6b2cf02"
     },
     {
       "id": "köpek",
@@ -74,7 +78,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Barking_of_a_dog_2.ogg",
       "dur": "2.30s",
-      "sha1": "d7576b0e"
+      "sha1": "d7576b0e",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "kedi",
@@ -85,18 +90,20 @@
       "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Meow.ogg",
       "dur": "0.78s",
-      "sha1": "228da8da"
+      "sha1": "228da8da",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "inek",
       "file": "inek.mp3",
-      "title": "File:Single Cow Moo.ogg",
-      "author": "MichaeltheFox8621",
-      "license": "CC BY-SA 4.0",
-      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-      "sourcePage": "https://commons.wikimedia.org/wiki/File:Single_Cow_Moo.ogg",
-      "dur": "2.30s",
-      "sha1": "cec2f298"
+      "title": "File:Mudchute cow 1.ogg",
+      "author": "Secretlondon",
+      "license": "CC BY-SA 3.0",
+      "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Mudchute_cow_1.ogg",
+      "modifications": "Trimmed to <=2.2s, mono 44.1kHz, loudness normalized",
+      "dur": "2.19s",
+      "sha1": "851b0a84"
     },
     {
       "id": "koyun",
@@ -107,7 +114,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Sheep_bleating.ogg",
       "dur": "2.30s",
-      "sha1": "3ee484aa"
+      "sha1": "3ee484aa",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "kuş",
@@ -118,7 +126,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Bird_singing.ogg",
       "dur": "2.30s",
-      "sha1": "1e6ee1de"
+      "sha1": "1e6ee1de",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "ördek",
@@ -129,7 +138,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Anas_platyrhynchos_-_Mallard_-_XC62258.ogg",
       "dur": "2.30s",
-      "sha1": "544b8636"
+      "sha1": "544b8636",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "tavuk",
@@ -140,7 +150,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Chickens_demanding_food.ogg",
       "dur": "2.30s",
-      "sha1": "32875f9a"
+      "sha1": "32875f9a",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "at",
@@ -151,7 +162,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Wiehern.ogg",
       "dur": "2.19s",
-      "sha1": "153e5d56"
+      "sha1": "153e5d56",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "kurbağa",
@@ -162,7 +174,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Frogs_croak_calling_chorus_at_night.ogg",
       "dur": "2.30s",
-      "sha1": "9c5a33c3"
+      "sha1": "9c5a33c3",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "aslan",
@@ -173,7 +186,8 @@
       "licenseUrl": "",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Lion_raring-sound1TamilNadu178.ogg",
       "dur": "2.27s",
-      "sha1": "11ed9e71"
+      "sha1": "11ed9e71",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "kapı",
@@ -184,7 +198,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Shave_and_a_Haircut_Door_Knock.ogg",
       "dur": "2.30s",
-      "sha1": "304dc3db"
+      "sha1": "304dc3db",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "tren",
@@ -195,7 +210,8 @@
       "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Sound_of_American_Train_Horn_Nathan_Airchime_P5.ogg",
       "dur": "2.30s",
-      "sha1": "b3b5d079"
+      "sha1": "b3b5d079",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     },
     {
       "id": "davul",
@@ -206,7 +222,8 @@
       "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
       "sourcePage": "https://commons.wikimedia.org/wiki/File:Snare_drum_unmuffled.ogg",
       "dur": "2.30s",
-      "sha1": "a673ccde"
+      "sha1": "a673ccde",
+      "modifications": "Trimmed to <=2.3s, mono 44.1kHz, loudness normalized"
     }
   ]
 }

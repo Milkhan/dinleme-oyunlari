@@ -14,13 +14,15 @@ import {
   createProfile,
   exportProfilesJson,
   importProfilesJson,
+  loadProfiles,
   migrateProfile,
   recordDinleOutcome,
   recordRoundOutcome,
 } from '@/engine/storage';
 import { decodeHomeProgram, encodeHomeProgram } from '@/engine/homeProgram';
+import { bumpProgramProgress, loadProgramProgress } from '@/state/programProgress';
 import { buildAllStaticSpeechKeys, buildStudioWordGroups } from '@/data/studioWords';
-import { BABY_ANIMALS, BABY_EVERYDAY, CONFUSABLE_INITIAL_WORDS, RG_GROUPS } from '@/data/phonology';
+import { BABY_ANIMALS, BABY_EVERYDAY, CONFUSABLE_INITIAL_WORDS, CONFUSABLE_PAIRS, RG_GROUPS } from '@/data/phonology';
 
 describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
   beforeEach(() => {
@@ -314,14 +316,16 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
 
   it('Ses nerede L1 ve L2 zorunlu sağ-sol salınımı yapmaz; üst üste aynı yön gelebilir', () => {
     const rng = createSeededRng(77);
-    let consecutiveSame = 0;
-    let prev = '';
-    for (let i = 0; i < 100; i++) {
-      const r = generateSingleChoiceRound({ gameId: 'yon', level: 1, rng, bagScope: 'test-yon-l1' });
-      if (r.answer === prev) consecutiveSame++;
-      prev = r.answer;
+    for (const lvl of [1, 2]) {
+      let consecutiveSame = 0;
+      let prev = '';
+      for (let i = 0; i < 100; i++) {
+        const r = generateSingleChoiceRound({ gameId: 'yon', level: lvl, rng, bagScope: `test-yon-l${lvl}` });
+        if (r.answer === prev) consecutiveSame++;
+        prev = r.answer;
+      }
+      expect(consecutiveSame).toBeGreaterThan(20);
     }
-    expect(consecutiveSame).toBeGreaterThan(20);
   });
 
   it('computeGameCups Bahçe için 5 yıldızda 1 kupa, Koy için 4 yıldızda 1 kupa hesaplar', () => {
@@ -373,8 +377,13 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
 
     const sfxManifest = JSON.parse(
       fs.readFileSync(path.join(root, 'public/audio/sfx/manifest.json'), 'utf-8')
-    ) as { version: number; clips: Record<string, string>; credits: Array<{ id: string; license: string }> };
-    expect(sfxManifest.version).toBeGreaterThanOrEqual(2);
+    ) as {
+      version: number;
+      clips: Record<string, string>;
+      credits: Array<{ id: string; author: string; license: string; sourcePage: string; modifications?: string }>;
+    };
+    expect(sfxManifest.version).toBeGreaterThanOrEqual(3);
+    expect(sfxManifest.credits.length).toBe(17);
 
     const expectedSfxIds = [...BABY_ANIMALS, ...BABY_EVERYDAY].map((x) => x.id);
     for (const id of expectedSfxIds) {
@@ -384,7 +393,109 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
       expect(fs.existsSync(abs), `Diskte eksik SFX MP3: ${rel}`).toBe(true);
     }
     for (const c of sfxManifest.credits) {
-      expect(c.license.toLowerCase()).not.toContain('google actions');
+      const lic = c.license.toLowerCase();
+      expect(lic).not.toContain('google actions');
+      expect(lic).not.toContain('nc');
+      expect(lic).not.toContain('nd');
+      expect(c.author.trim().length).toBeGreaterThan(0);
+      expect(c.sourcePage).toContain('commons.wikimedia.org');
+      expect(c.modifications).toBeTruthy();
     }
+  });
+
+  it('v1 -> v2.0 -> v2.0.2 ara sürüm geçişinde sıfırlanmış dinleProgress kurtarılır', () => {
+    // v2.0'da dinleProgress {0,0} yazılmış ama stars.dinle=12 kalmış profil
+    const midV20 = {
+      id: 'mid_v20',
+      name: 'M.K.',
+      avatar: '🧒',
+      ageGroup: '3-6' as const,
+      levels: { dinle: 1 },
+      stars: { dinle: 12 },
+      dinleProgress: {
+        koy: { level: 1, starsInLevel: 0, totalStars: 0 },
+        bahce: { level: 1, starsInLevel: 0, totalStars: 0 },
+      },
+      prefs: { dinleMode: 'koy' },
+    } as unknown as Parameters<typeof migrateProfile>[0];
+
+    const recovered = migrateProfile(midV20);
+    expect(recovered.dinleProgress.koy.totalStars).toBe(12);
+    expect(recovered.dinleProgress.koy.level).toBe(4);
+    const afterPlay = recordDinleOutcome(recovered, 'koy', { hadMistakeThisRound: false, repeatCount: 0 }).updated;
+    expect(afterPlay.stars.dinle).toBe(13);
+  });
+
+  it('Bozuk alanlar (name obje, stats null, confusionLog null) profili veya yedeği çökertmez', () => {
+    const corrupt = {
+      id: 'bad_1',
+      name: { bad: 1 },
+      avatar: ['nope'],
+      ageGroup: '3-6',
+      stats: { ses: null, hangisi: { firstTryOk: 'NaN' } },
+      confusionLog: [null, { pairKey: 'k-t', target: 'kaş', chosen: 'taş', correct: false }],
+    } as unknown as Parameters<typeof migrateProfile>[0];
+
+    const m = migrateProfile(corrupt);
+    expect(typeof m.name).toBe('string');
+    expect(typeof m.avatar).toBe('string');
+    expect(m.stats.ses.firstTryOk).toBe(0);
+    expect(m.confusionLog.length).toBe(1);
+  });
+
+  it('HomeProgram prototype-key (toString) ve geçersiz pairKey (sayı / f-v) girdilerini güvenle reddeder/temizler', () => {
+    const evil = {
+      id: 'hp_evil',
+      title: 'Kötü Kod',
+      createdAt: '2026-12-28T12:00:00Z',
+      ageGroup: '3-6' as const,
+      weeklyMinutesGoal: 30,
+      items: [
+        { gameId: 'toString', level: 1, targetRounds: 4 },
+        { gameId: 'ses', pairKey: 7, level: 1, targetRounds: 4 },
+        { gameId: 'ses', pairKey: 'f-v', level: 2, targetRounds: 4 },
+      ],
+    };
+    const decoded = decodeHomeProgram(encodeHomeProgram(evil as unknown as Parameters<typeof encodeHomeProgram>[0]));
+    expect(decoded.items.length).toBe(2);
+    expect(decoded.items.every((it) => it.gameId === 'ses')).toBe(true);
+    expect(decoded.items[0].pairKey).toBeUndefined();
+    expect(decoded.items[1].pairKey).toBeUndefined();
+  });
+
+  it('Eski gameId anahtarlı program ilerlemesi (ses:3) yeni task-1 anahtarına geçerken geri düşmez', () => {
+    const mem: Record<string, string> = {};
+    const orig = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => mem[k] ?? null,
+        setItem: (k: string, v: string) => { mem[k] = v; },
+        removeItem: (k: string) => { delete mem[k]; },
+      },
+    });
+    try {
+      mem['dbo_program_progress_p1_hp1'] = JSON.stringify({ ses: 3 });
+      bumpProgramProgress('p1', 'hp1', 'task-1', 'ses');
+      const cur = loadProgramProgress('p1', 'hp1');
+      expect(cur['task-1']).toBe(4);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: orig });
+    }
+  });
+
+  it('localStorage SecurityError durumunda loadProfiles çökmeden boş dizi döner', () => {
+    const throwingStorage = {
+      getItem: () => { throw new Error('SecurityError'); },
+    } as unknown as Storage;
+    expect(loadProfiles(throwingStorage)).toEqual([]);
+  });
+
+  it('Ç-ş grubunda koş ve kaç farklı görsel kullanır', () => {
+    const cs = CONFUSABLE_PAIRS.find((g) => g.key === 'ç-ş')!;
+    const flat = cs.pairs.flat();
+    const kos = flat.find((w) => w.word === 'koş')!;
+    const kac = flat.find((w) => w.word === 'kaç')!;
+    expect(kos.emoji).not.toBe(kac.emoji);
   });
 });

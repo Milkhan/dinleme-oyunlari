@@ -102,21 +102,28 @@ export function SingleChoiceGame(props: Props) {
       if (isRepeat) repeatCount.current += 1;
       const v = voiceRef.current;
       const s = r.stimulus;
-      setAnswerable(true);
       if (s.kind === 'word') {
+        setAnswerable(true);
         void speakText(s.text, v);
       } else if (s.kind === 'sfx') {
+        setAnswerable(true);
         void playSfx(s.id, s.fallbackText);
       } else if (s.kind === 'tone') {
+        setAnswerable(true);
         const n = s.repeatCount ?? 1;
         const gap = s.gapSec ?? 0.4;
         for (let i = 0; i < n; i++) {
           playTone(s.freq, i * (s.duration + gap), s.duration, s.pan ?? 0, 0.25, s.wave);
         }
       } else {
+        // Gürültüde Dinle (P1-07): 800 ms gürültü girişi bitip sözcük başlamadan cevap açılmaz
+        setAnswerable(false);
         const ms = estimateSpeechMs(s.text, v.rate);
         playFilteredNoise(s.noiseGain, ms / 1000 + 1.6);
-        timers.schedule(() => void speakText(s.text, v), 800);
+        timers.schedule(() => {
+          setAnswerable(true);
+          void speakText(s.text, v);
+        }, 800);
       }
       setPlaying(true);
       timers.schedule(() => setPlaying(false), stimulusDurationMs(r, v.rate));

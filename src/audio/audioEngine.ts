@@ -15,9 +15,16 @@ let pendingTtsTimer: ReturnType<typeof setTimeout> | null = null;
 async function loadStaticAudioManifest(): Promise<Record<string, string>> {
   if (!staticManifestPromise) {
     staticManifestPromise = fetch('/audio/tr-v2/manifest.json')
-      .then((res) => (res.ok ? res.json() : fetch('/audio/tr/manifest.json').then((r2) => (r2.ok ? r2.json() : { clips: {} }))))
-      .then((data: { clips?: Record<string, string> }) => data.clips ?? {})
-      .catch(() => ({}));
+      .then((res) => (res.ok ? res.json() : fetch('/audio/tr/manifest.json').then((r2) => (r2.ok ? r2.json() : null))))
+      .then((data: { clips?: Record<string, string> } | null) => {
+        const clips = data?.clips ?? {};
+        if (Object.keys(clips).length === 0) staticManifestPromise = null;
+        return clips;
+      })
+      .catch(() => {
+        staticManifestPromise = null;
+        return {};
+      });
   }
   return staticManifestPromise;
 }
@@ -25,9 +32,16 @@ async function loadStaticAudioManifest(): Promise<Record<string, string>> {
 async function loadSfxManifest(): Promise<Record<string, string>> {
   if (!sfxManifestPromise) {
     sfxManifestPromise = fetch('/audio/sfx/manifest.json')
-      .then((res) => (res.ok ? res.json() : { clips: {} }))
-      .then((data: { clips?: Record<string, string> }) => data.clips ?? {})
-      .catch(() => ({}));
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { clips?: Record<string, string> } | null) => {
+        const clips = data?.clips ?? {};
+        if (Object.keys(clips).length === 0) sfxManifestPromise = null;
+        return clips;
+      })
+      .catch(() => {
+        sfxManifestPromise = null;
+        return {};
+      });
   }
   return sfxManifestPromise;
 }
@@ -244,9 +258,12 @@ export function playTone(
     osc.stop(start + durationSec + 0.05);
   };
 
+  const sessionAtCall = playbackSession;
   const ctx = getAudioContext();
   if (ctx.state === 'suspended') {
-    void ctx.resume().then(() => startNow(ctx));
+    void ctx.resume().then(() => {
+      if (sessionAtCall === playbackSession) startNow(ctx);
+    });
   } else {
     startNow(ctx);
   }
@@ -259,37 +276,47 @@ export function playSuccessChime(): void {
 }
 
 export function playFilteredNoise(gainLevel: number, durationSec: number): void {
+  const sessionAtCall = playbackSession;
+  const startNoise = (ctx: AudioContext) => {
+    if (sessionAtCall !== playbackSession) return;
+    const frameCount = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frameCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 2500;
+
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(gainLevel, t + 0.3);
+    gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
+    gain.gain.linearRampToValueAtTime(0, t + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    activeNodes.add(src);
+    src.onended = () => activeNodes.delete(src);
+    src.start(t);
+    src.stop(t + durationSec + 0.1);
+  };
+
   const ctx = getAudioContext();
-  const frameCount = ctx.sampleRate * 2;
-  const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < frameCount; i++) {
-    data[i] = Math.random() * 2 - 1;
+  if (ctx.state === 'suspended') {
+    void ctx.resume().then(() => startNoise(ctx));
+  } else {
+    startNoise(ctx);
   }
-
-  const src = ctx.createBufferSource();
-  src.buffer = buffer;
-  src.loop = true;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = 2500;
-
-  const gain = ctx.createGain();
-  const t = ctx.currentTime;
-  gain.gain.setValueAtTime(0, t);
-  gain.gain.linearRampToValueAtTime(gainLevel, t + 0.3);
-  gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
-  gain.gain.linearRampToValueAtTime(0, t + durationSec);
-
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(ctx.destination);
-
-  activeNodes.add(src);
-  src.onended = () => activeNodes.delete(src);
-  src.start(t);
-  src.stop(t + durationSec + 0.1);
 }
 
 /** 0–3 yaş gerçek hayvan ve günlük nesne ses efekti oynatıcı */
@@ -402,48 +429,53 @@ export async function analyzeAndTrimClip(
 }
 
 async function playRecordedKeys(keys: string[], sessionId: number): Promise<boolean> {
-  const blobs: Array<{ word: string; blob: Blob }> = [];
+  const trimmed: Array<{ buffer: AudioBuffer; startSec: number; endSec: number }> = [];
   for (const w of keys) {
     const b = await getVoiceClip(w);
     if (!b || sessionId !== playbackSession) return false;
-    blobs.push({ word: w, blob: b });
+    try {
+      const res = await analyzeAndTrimClip(b, w);
+      if (sessionId !== playbackSession) return false;
+      trimmed.push({ buffer: res.buffer, startSec: res.startSec, endSec: res.endSec });
+    } catch {
+      // Bozuk veya desteklenmeyen kullanıcı kaydı -> statik MP3 paketine düş
+      return false;
+    }
   }
+  if (trimmed.length === 0) return false;
 
   const ctx = await ensureAudioReady();
   if (sessionId !== playbackSession) return false;
-  let offset = ctx.currentTime + 0.02;
 
   return new Promise((resolve) => {
+    if (sessionId !== playbackSession) {
+      resolve(false);
+      return;
+    }
+    let offset = ctx.currentTime + 0.02;
     let lastNode: AudioBufferSourceNode | null = null;
-    void (async () => {
-      for (const { word, blob } of blobs) {
-        if (sessionId !== playbackSession) {
-          resolve(false);
-          return;
-        }
-        const { buffer, startSec, endSec } = await analyzeAndTrimClip(blob, word);
-        const dur = Math.max(0.08, endSec - startSec);
-        const src = ctx.createBufferSource();
-        src.buffer = buffer;
+    for (const { buffer, startSec, endSec } of trimmed) {
+      const dur = Math.max(0.08, endSec - startSec);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
 
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0, offset);
-        gain.gain.linearRampToValueAtTime(1, offset + 0.01);
-        gain.gain.setValueAtTime(1, offset + Math.max(0.02, dur - 0.01));
-        gain.gain.linearRampToValueAtTime(0, offset + dur);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, offset);
+      gain.gain.linearRampToValueAtTime(1, offset + 0.01);
+      gain.gain.setValueAtTime(1, offset + Math.max(0.02, dur - 0.01));
+      gain.gain.linearRampToValueAtTime(0, offset + dur);
 
-        src.connect(gain);
-        gain.connect(ctx.destination);
-        activeNodes.add(src);
-        src.onended = () => {
-          activeNodes.delete(src);
-          if (src === lastNode) resolve(sessionId === playbackSession);
-        };
-        src.start(offset, startSec, dur);
-        offset += dur + 0.05;
-        lastNode = src;
-      }
-    })();
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      activeNodes.add(src);
+      src.onended = () => {
+        activeNodes.delete(src);
+        if (src === lastNode) resolve(sessionId === playbackSession);
+      };
+      src.start(offset, startSec, dur);
+      offset += dur + 0.05;
+      lastNode = src;
+    }
   });
 }
 

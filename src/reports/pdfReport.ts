@@ -17,6 +17,12 @@ if (vfs) {
 
 export type ReportAudience = 'parent' | 'specialist';
 
+const LING6_COND_LABELS: Record<'free-field' | 'left' | 'right', string> = {
+  'free-field': 'Serbest alan',
+  left: 'Sol kulak',
+  right: 'Sağ kulak',
+};
+
 function formatDateTr(iso: string | null): string {
   if (!iso) return 'Henüz çalışılmadı';
   try {
@@ -260,10 +266,11 @@ export function buildSummaryDocDefinition(
       {
         table: {
           headerRows: 1,
-          widths: [85, 65, '*', 95],
+          widths: [75, 70, 52, '*', 85],
           body: [
             [
               { text: 'Tarih', bold: true, fillColor: '#EAF2FA' },
+              { text: 'Koşul', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
               { text: 'Mesafe', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
               { text: 'Tepki Alınan Sesler', bold: true, fillColor: '#EAF2FA' },
               { text: 'Sessiz Deneme', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
@@ -277,6 +284,7 @@ export function buildSummaryDocDefinition(
               const catchFalse = catchTrials.filter((e) => e.detected).length;
               return [
                 s.date,
+                { text: LING6_COND_LABELS[s.condition] ?? 'Serbest alan', alignment: 'center' as const },
                 { text: `${s.distanceMeters} m`, alignment: 'center' as const },
                 heard || '—',
                 {

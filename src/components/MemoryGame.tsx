@@ -15,7 +15,7 @@ import {
 } from '@/components/common';
 import { ItemVisual } from '@/components/ItemVisual';
 
-const READ_GAP_MS = 1350;
+const ITEM_PAUSE_MS = 450;
 const LEAD_MS = 550;
 
 type Phase = 'listening' | 'answer' | 'solved';
@@ -40,25 +40,42 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
 
   const hadMistake = useRef(false);
   const repeatCount = useRef(0);
+  const seqRunId = useRef(0);
+
+  const waitMs = useCallback(
+    (ms: number) =>
+      new Promise<void>((resolve) => {
+        timers.schedule(resolve, ms);
+      }),
+    [timers]
+  );
 
   const readSequence = useCallback(
     (r: MemoryRound) => {
+      seqRunId.current += 1;
+      const runId = seqRunId.current;
       timers.clearAll();
       stopAllAudio();
       setPhase('listening');
+      setReadIdx(-1);
       setTapped([]);
-      r.sequence.forEach((item, i) => {
-        timers.schedule(() => {
+      void (async () => {
+        await waitMs(LEAD_MS);
+        for (let i = 0; i < r.sequence.length; i++) {
+          if (seqRunId.current !== runId) return;
           setReadIdx(i);
-          void speakText(item.label, voiceRef.current);
-        }, LEAD_MS + i * READ_GAP_MS);
-      });
-      timers.schedule(() => {
+          await speakText(r.sequence[i].label, voiceRef.current);
+          if (seqRunId.current !== runId) return;
+          if (i < r.sequence.length - 1) {
+            await waitMs(ITEM_PAUSE_MS);
+          }
+        }
+        if (seqRunId.current !== runId) return;
         setReadIdx(-1);
         setPhase('answer');
-      }, LEAD_MS + r.sequence.length * READ_GAP_MS);
+      })();
     },
-    [timers]
+    [timers, waitMs]
   );
 
   const newRound = useCallback(() => {
@@ -74,6 +91,7 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
   useEffect(() => {
     newRound();
     return () => {
+      seqRunId.current += 1;
       timers.clearAll();
       stopAllAudio();
     };

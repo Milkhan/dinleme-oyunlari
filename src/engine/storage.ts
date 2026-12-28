@@ -1,4 +1,5 @@
 import { GAME_CATALOG } from '@/data/activities';
+import { CONFUSABLE_PAIRS } from '@/data/phonology';
 import { DINLE_MAX_LEVEL, DINLE_STARS_PER_LEVEL } from '@/engine/dinleVeYap';
 import type {
   AgeGroup,
@@ -15,9 +16,25 @@ import type {
   Profile,
 } from '@/types/game';
 
-const STORAGE_KEY = 'dbo_profiles_v1';
+export const STORAGE_KEY = 'dbo_profiles_v1';
 const LAST_BACKUP_KEY = 'dbo_last_backup_at';
 const ALL_GAME_IDS = Object.keys(GAME_CATALOG) as GameId[];
+const VALID_PAIR_KEYS = new Set<string>([...CONFUSABLE_PAIRS.map((g) => g.key), 'mix']);
+const VALID_DEVICE_TYPES = new Set<DeviceType>(['none', 'hearing-aid', 'cochlear-implant', 'bimodal', 'other']);
+const VALID_DEVICE_SIDES = new Set<DeviceSide>(['bilateral', 'left', 'right', 'unspecified']);
+
+function getSafeStorage(storage?: Storage): Storage | null {
+  if (storage) return storage;
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function isOwnGameId(val: unknown): val is GameId {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(GAME_CATALOG, val);
+}
 
 function createInitialLevels(): Record<GameId, number> {
   const out = {} as Record<GameId, number>;
@@ -94,9 +111,11 @@ export interface ProfileStore {
  * - İdempotent v1 -> v2 migrasyon: kaldırılan modlar (bul/kat/mix/sah/ayir) ve
  *   düşürülen üst sınırlar (bellek 4->3) güvenle dönüştürülür.
  */
-export function loadProfiles(storage: Storage = localStorage): Profile[] {
+export function loadProfiles(storage?: Storage): Profile[] {
   try {
-    const raw = storage.getItem(STORAGE_KEY);
+    const store = getSafeStorage(storage);
+    if (!store) return [];
+    const raw = store.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Partial<ProfileStore>;
     if (!parsed || !Array.isArray(parsed.profiles)) return [];
@@ -115,9 +134,11 @@ export function loadProfiles(storage: Storage = localStorage): Profile[] {
   }
 }
 
-export function saveProfiles(profiles: Profile[], storage: Storage = localStorage): void {
+export function saveProfiles(profiles: Profile[], storage?: Storage): void {
+  const store = getSafeStorage(storage);
+  if (!store) return;
   const payload: ProfileStore = { version: 2, profiles };
-  storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  store.setItem(STORAGE_KEY, JSON.stringify(payload));
 }
 
 function normalizeDinleMode(raw: unknown): DinleMode {
@@ -145,115 +166,225 @@ export function computeGameCups(profile: Profile, gameId: GameId): number {
 }
 
 export function normalizeHomeProgram(program: HomeProgram | null | undefined): HomeProgram | null {
-  if (!program || !Array.isArray(program.items)) return null;
+  if (!program || typeof program !== 'object' || !Array.isArray(program.items)) return null;
   const items = program.items
-    .filter((it) => it && GAME_CATALOG[it.gameId])
+    .filter((it) => it && typeof it === 'object' && isOwnGameId(it.gameId))
     .map((it, idx) => {
-      let mode = it.mode;
+      let mode = typeof it.mode === 'string' ? it.mode : undefined;
       let maxLvl = GAME_CATALOG[it.gameId].maxLevel;
       if (it.gameId === 'dinle') {
         mode = normalizeDinleMode(it.mode);
         maxLvl = DINLE_MAX_LEVEL[mode as DinleMode];
       }
+      const pairKey =
+        it.gameId === 'ses' && typeof it.pairKey === 'string' && VALID_PAIR_KEYS.has(it.pairKey)
+          ? it.pairKey
+          : undefined;
       return {
-        ...it,
-        itemId: it.itemId || `task-${idx + 1}`,
+        itemId: typeof it.itemId === 'string' && it.itemId.trim() ? it.itemId.trim().slice(0, 40) : `task-${idx + 1}`,
+        gameId: it.gameId,
         mode,
+        pairKey,
         level: clampInt(it.level, 1, maxLvl, 1),
         targetRounds: clampInt(it.targetRounds, 1, 20, 4),
+        note: typeof it.note === 'string' && it.note.trim() ? it.note.trim().slice(0, 80) : undefined,
       };
     });
   if (items.length === 0) return null;
-  return { ...program, items };
+  return {
+    id: typeof program.id === 'string' && program.id.trim() ? program.id.trim().slice(0, 60) : `hp_${Date.now()}`,
+    title: typeof program.title === 'string' && program.title.trim() ? program.title.trim().slice(0, 60) : 'Ev programı',
+    therapistName:
+      typeof program.therapistName === 'string' && program.therapistName.trim()
+        ? program.therapistName.trim().slice(0, 40)
+        : undefined,
+    createdAt: typeof program.createdAt === 'string' ? program.createdAt : new Date().toISOString(),
+    ageGroup: program.ageGroup === '0-3' ? '0-3' : '3-6',
+    weeklyMinutesGoal: clampInt(program.weeklyMinutesGoal, 5, 300, 30),
+    items,
+  };
 }
 
 export function migrateProfile(p: Partial<Profile>): Profile {
+  const safeName = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 20) : 'Kişi 1';
+  const safeAvatar = typeof p.avatar === 'string' && p.avatar.trim() ? p.avatar.trim().slice(0, 8) : '🧒';
+  const safeDeviceType: DeviceType =
+    typeof p.deviceType === 'string' && VALID_DEVICE_TYPES.has(p.deviceType as DeviceType)
+      ? (p.deviceType as DeviceType)
+      : 'none';
+  const safeDeviceSide: DeviceSide =
+    typeof p.deviceSide === 'string' && VALID_DEVICE_SIDES.has(p.deviceSide as DeviceSide)
+      ? (p.deviceSide as DeviceSide)
+      : 'unspecified';
+
   const base = createProfile({
-    name: typeof p.name === 'string' ? p.name : 'Kişi 1',
-    avatar: typeof p.avatar === 'string' ? p.avatar : '🧒',
+    name: safeName,
+    avatar: safeAvatar,
     ageGroup: p.ageGroup === '0-3' ? '0-3' : '3-6',
-    deviceType: p.deviceType,
-    deviceSide: p.deviceSide,
+    deviceType: safeDeviceType,
+    deviceSide: safeDeviceSide,
   });
 
-  const mergedLevels = { ...base.levels, ...(p.levels ?? {}) };
+  const rawLevels = (p.levels && typeof p.levels === 'object' ? p.levels : {}) as Record<string, unknown>;
+  const rawStars = (p.stars && typeof p.stars === 'object' ? p.stars : {}) as Record<string, unknown>;
+  const rawStats = (p.stats && typeof p.stats === 'object' ? p.stats : {}) as Record<string, unknown>;
+
+  const mergedLevels = createInitialLevels();
+  const mergedStars = createInitialStars();
+  const mergedStats = createInitialStats();
+
   for (const id of ALL_GAME_IDS) {
     const maxL = GAME_CATALOG[id].maxLevel;
-    mergedLevels[id] = clampInt(mergedLevels[id], 1, maxL, 1);
+    mergedLevels[id] = clampInt(rawLevels[id], 1, maxL, 1);
+    mergedStars[id] = clampInt(rawStars[id], 0, 100000, 0);
+    const st = rawStats[id];
+    if (st && typeof st === 'object') {
+      const s = st as Partial<GameStat>;
+      mergedStats[id] = {
+        firstTryOk: clampInt(s.firstTryOk, 0, 1000000, 0),
+        firstTryFail: clampInt(s.firstTryFail, 0, 1000000, 0),
+        totalRepeats: clampInt(s.totalRepeats, 0, 1000000, 0),
+        totalSessions: clampInt(s.totalSessions, 0, 1000000, 0),
+      };
+    }
   }
 
-  const rawPrefs = (p.prefs ?? {}) as Record<string, unknown>;
+  const rawPrefs = (p.prefs && typeof p.prefs === 'object' ? p.prefs : {}) as Record<string, unknown>;
   const dinleMode = normalizeDinleMode(rawPrefs.dinleMode);
   const kategoriGameMode = normalizeKategoriMode(rawPrefs.kategoriGameMode);
 
-  // Astra P0 #1 düzeltmesi: v1 profilinde dinleProgress yoksa eski levels.dinle & stars.dinle kayıpsız aktarılır
+  // P0-01 düzeltmesi: hem doğrudan v1 -> v2.0.2 hem de ara sürüm (v1 -> v2.0 -> v2.0.2)
+  // geçişinde sıfırlanmış dinleProgress ({0,0}) + korunan stars.dinle > 0 durumu kurtarılır.
   const rawDinle = p.dinleProgress;
-  const legacyDinleStars = clampInt(p.stars?.dinle, 0, 100000, 0);
-  const legacyDinleLevel = clampInt(p.levels?.dinle, 1, 5, 1);
+  const legacyDinleStars = mergedStars.dinle;
+  const legacyDinleLevel = clampInt(rawLevels.dinle, 1, 5, 1);
+
+  const hasValidRawDinle = Boolean(
+    rawDinle &&
+      typeof rawDinle === 'object' &&
+      rawDinle.koy &&
+      typeof rawDinle.koy === 'object' &&
+      rawDinle.bahce &&
+      typeof rawDinle.bahce === 'object'
+  );
+  const rawDinleSum = hasValidRawDinle
+    ? clampInt(rawDinle!.koy.totalStars, 0, 100000, 0) + clampInt(rawDinle!.bahce.totalStars, 0, 100000, 0)
+    : 0;
 
   let dinleProgress: DinleProgress;
-  if (rawDinle && rawDinle.koy && rawDinle.bahce) {
+  if (hasValidRawDinle && (rawDinleSum > 0 || legacyDinleStars === 0)) {
     dinleProgress = {
       koy: {
-        level: clampInt(rawDinle.koy.level, 1, DINLE_MAX_LEVEL.koy, 1),
-        starsInLevel: clampInt(rawDinle.koy.starsInLevel, 0, DINLE_STARS_PER_LEVEL.koy - 1, 0),
-        totalStars: clampInt(rawDinle.koy.totalStars, 0, 100000, 0),
+        level: clampInt(rawDinle!.koy.level, 1, DINLE_MAX_LEVEL.koy, 1),
+        starsInLevel: clampInt(rawDinle!.koy.starsInLevel, 0, DINLE_STARS_PER_LEVEL.koy - 1, 0),
+        totalStars: clampInt(rawDinle!.koy.totalStars, 0, 100000, 0),
       },
       bahce: {
-        level: clampInt(rawDinle.bahce.level, 1, DINLE_MAX_LEVEL.bahce, 1),
-        starsInLevel: clampInt(rawDinle.bahce.starsInLevel, 0, DINLE_STARS_PER_LEVEL.bahce - 1, 0),
-        totalStars: clampInt(rawDinle.bahce.totalStars, 0, 100000, 0),
+        level: clampInt(rawDinle!.bahce.level, 1, DINLE_MAX_LEVEL.bahce, 1),
+        starsInLevel: clampInt(rawDinle!.bahce.starsInLevel, 0, DINLE_STARS_PER_LEVEL.bahce - 1, 0),
+        totalStars: clampInt(rawDinle!.bahce.totalStars, 0, 100000, 0),
       },
     };
   } else {
     const isBahce = dinleMode === 'bahce';
     const koyStars = isBahce ? 0 : legacyDinleStars;
     const bahceStars = isBahce ? legacyDinleStars : 0;
+    // Yalnız v2.0 ara sürümünün levels.dinle'yi 1'e sıfırladığı durumda yıldızdan seviye çıkarılır;
+    // doğrudan v1 profilinde kayıtlı legacyDinleLevel korunur.
+    const inferFromStars = hasValidRawDinle && rawDinleSum === 0 && legacyDinleLevel === 1;
+    const inferredKoyLevel = inferFromStars
+      ? Math.min(DINLE_MAX_LEVEL.koy, Math.floor(koyStars / DINLE_STARS_PER_LEVEL.koy) + 1)
+      : legacyDinleLevel;
+    const inferredBahceLevel = inferFromStars
+      ? Math.min(DINLE_MAX_LEVEL.bahce, Math.floor(bahceStars / DINLE_STARS_PER_LEVEL.bahce) + 1)
+      : legacyDinleLevel;
     dinleProgress = {
       koy: {
-        level: isBahce ? 1 : clampInt(legacyDinleLevel, 1, DINLE_MAX_LEVEL.koy, 1),
+        level: isBahce ? 1 : clampInt(inferredKoyLevel, 1, DINLE_MAX_LEVEL.koy, 1),
         starsInLevel: koyStars % DINLE_STARS_PER_LEVEL.koy,
         totalStars: koyStars,
       },
       bahce: {
-        level: isBahce ? clampInt(legacyDinleLevel, 1, DINLE_MAX_LEVEL.bahce, 1) : 1,
+        level: isBahce ? clampInt(inferredBahceLevel, 1, DINLE_MAX_LEVEL.bahce, 1) : 1,
         starsInLevel: bahceStars % DINLE_STARS_PER_LEVEL.bahce,
         totalStars: bahceStars,
       },
     };
   }
   mergedLevels.dinle = dinleProgress[dinleMode].level;
+  mergedStars.dinle = dinleProgress.koy.totalStars + dinleProgress.bahce.totalStars;
 
   const confusionLog: ConfusionRecord[] = Array.isArray(p.confusionLog)
-    ? p.confusionLog.slice(-200).map((rec) => ({
-        ...rec,
-        taskType: rec.taskType ?? 'legacy',
-      }))
+    ? p.confusionLog
+        .filter(
+          (rec): rec is ConfusionRecord =>
+            Boolean(
+              rec &&
+                typeof rec === 'object' &&
+                typeof rec.pairKey === 'string' &&
+                typeof rec.target === 'string' &&
+                typeof rec.chosen === 'string'
+            )
+        )
+        .slice(-200)
+        .map((rec) => ({
+          pairKey: rec.pairKey,
+          target: rec.target,
+          chosen: rec.chosen,
+          correct: Boolean(rec.correct),
+          timestamp: typeof rec.timestamp === 'string' ? rec.timestamp : new Date().toISOString(),
+          taskType: rec.taskType === 'word' || rec.taskType === 'initial-sound' || rec.taskType === 'legacy' ? rec.taskType : 'legacy',
+          stimulusText: typeof rec.stimulusText === 'string' ? rec.stimulusText : undefined,
+          level: typeof rec.level === 'number' && Number.isFinite(rec.level) ? Math.floor(rec.level) : undefined,
+        }))
     : [];
 
+  const ling6History: Ling6Session[] = Array.isArray(p.ling6History)
+    ? p.ling6History
+        .filter(
+          (s): s is Ling6Session =>
+            Boolean(s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.entries))
+        )
+        .slice(0, 100)
+    : [];
+
+  const safeConfusablePair =
+    typeof rawPrefs.confusablePair === 'string' && VALID_PAIR_KEYS.has(rawPrefs.confusablePair)
+      ? rawPrefs.confusablePair
+      : base.prefs.confusablePair;
+
   return {
-    ...base,
-    ...p,
+    id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : base.id,
+    name: safeName,
+    avatar: safeAvatar,
+    ageGroup: base.ageGroup,
+    deviceType: safeDeviceType,
+    deviceSide: safeDeviceSide,
+    stereoEnabled: typeof p.stereoEnabled === 'boolean' ? p.stereoEnabled : false,
+    createdAt: typeof p.createdAt === 'string' ? p.createdAt : base.createdAt,
+    lastPlayedAt: typeof p.lastPlayedAt === 'string' ? p.lastPlayedAt : null,
     levels: mergedLevels,
-    stars: { ...base.stars, ...(p.stars ?? {}) },
-    stats: { ...base.stats, ...(p.stats ?? {}) },
+    stars: mergedStars,
+    stats: mergedStats,
     dinleProgress,
+    autoLevelUp: typeof p.autoLevelUp === 'boolean' ? p.autoLevelUp : true,
     prefs: {
-      confusablePair:
-        typeof rawPrefs.confusablePair === 'string' ? rawPrefs.confusablePair : base.prefs.confusablePair,
+      confusablePair: safeConfusablePair,
       dinleMode,
       kategoriGameMode,
       kategoriFilter:
-        typeof rawPrefs.kategoriFilter === 'string'
+        typeof rawPrefs.kategoriFilter === 'string' &&
+        ['hepsi', 'hayvan', 'yiyecek', 'taşıt', 'giyecek'].includes(rawPrefs.kategoriFilter)
           ? (rawPrefs.kategoriFilter as Profile['prefs']['kategoriFilter'])
           : base.prefs.kategoriFilter,
       kategoriExplore:
-        typeof rawPrefs.kategoriExplore === 'string'
+        typeof rawPrefs.kategoriExplore === 'string' &&
+        ['hayvan', 'yiyecek', 'taşıt', 'giyecek'].includes(rawPrefs.kategoriExplore)
           ? (rawPrefs.kategoriExplore as Profile['prefs']['kategoriExplore'])
           : base.prefs.kategoriExplore,
     },
     confusionLog,
-    ling6History: Array.isArray(p.ling6History) ? p.ling6History.slice(-100) : [],
+    ling6History,
     activeProgram: normalizeHomeProgram(p.activeProgram),
   };
 }
@@ -444,11 +575,13 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
-export function shouldRemindBackup(storage: Storage = localStorage): boolean {
+export function shouldRemindBackup(storage?: Storage): boolean {
   try {
-    const profiles = loadProfiles(storage);
+    const store = getSafeStorage(storage);
+    if (!store) return false;
+    const profiles = loadProfiles(store);
     if (profiles.length === 0) return false;
-    const raw = storage.getItem(LAST_BACKUP_KEY);
+    const raw = store.getItem(LAST_BACKUP_KEY);
     const refTime = raw
       ? new Date(raw).getTime()
       : Math.min(...profiles.map((p) => new Date(p.createdAt).getTime()));
@@ -459,9 +592,11 @@ export function shouldRemindBackup(storage: Storage = localStorage): boolean {
   }
 }
 
-export function markBackupCompleted(storage: Storage = localStorage): void {
+export function markBackupCompleted(storage?: Storage): void {
   try {
-    storage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
+    const store = getSafeStorage(storage);
+    if (!store) return;
+    store.setItem(LAST_BACKUP_KEY, new Date().toISOString());
   } catch {
     // ignore
   }
