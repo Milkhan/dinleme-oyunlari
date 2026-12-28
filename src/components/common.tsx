@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Eye, EyeOff, Star, Trophy, Volume2, X } from 'lucide-react';
 import { TimerRegistry } from '@/engine/timers';
 import { stopAllAudio } from '@/audio/audioEngine';
@@ -311,11 +311,11 @@ export function useToast(): [string | null, (msg: string, ms?: number) => void] 
     },
     []
   );
-  const show = (m: string, ms = 2600) => {
+  const show = useCallback((m: string, ms = 2600) => {
     setMsg(m);
     if (tRef.current) clearTimeout(tRef.current);
     tRef.current = setTimeout(() => setMsg(null), ms);
-  };
+  }, []);
   return [msg, show];
 }
 

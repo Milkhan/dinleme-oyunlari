@@ -138,7 +138,11 @@ export default function App() {
   const [route, setRoute] = useState<Route>(boot.route);
   const routeRef = useRef(route);
   const [voice, setVoice] = useState<VoiceSettings>(() => loadVoiceSettings());
-  const [activeTask, setActiveTask] = useState<HomeProgramItem | null>(null);
+  const [activeTask, setActiveTask] = useState<{
+    profileId: string;
+    programId: string;
+    item: HomeProgramItem;
+  } | null>(null);
   const [programOpen, setProgramOpen] = useState(false);
   const [pendingProgram, setPendingProgram] = useState<HomeProgram | null>(null);
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
@@ -350,20 +354,30 @@ export default function App() {
   );
 
   const recordRoundForProfile = useCallback(
-    (profileId: string, gameId: GameId, outcome: RoundOutcome, task?: HomeProgramItem | null): boolean => {
+    (
+      profileId: string,
+      gameId: GameId,
+      outcome: RoundOutcome,
+      task?: { profileId: string; programId: string; item: HomeProgramItem } | null
+    ): boolean => {
       let didLevelUp = false;
       mutateProfiles((current) => {
         const p = current.find((x) => x.id === profileId);
         if (!p) return current;
-        const isBoundTask = Boolean(task && task.gameId === gameId);
-        const playedLevel = isBoundTask ? task!.level : (p.levels[gameId] ?? 1);
+        const isBoundTask = Boolean(
+          task &&
+            task.profileId === profileId &&
+            p.activeProgram?.id === task.programId &&
+            task.item.gameId === gameId
+        );
+        const playedLevel = isBoundTask ? task!.item.level : (p.levels[gameId] ?? 1);
         const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome, {
           suppressAutoLevelUp: isBoundTask,
         });
         didLevelUp = leveledUp;
         if (p.activeProgram) {
           if (isBoundTask) {
-            bumpProgramProgress(p.id, p.activeProgram.id, task!.itemId ?? task!.gameId, p.activeProgram);
+            bumpProgramProgress(p.id, p.activeProgram.id, task!.item.itemId ?? task!.item.gameId, p.activeProgram);
           } else {
             for (const it of p.activeProgram.items) {
               if (it.gameId !== gameId) continue;
@@ -381,20 +395,31 @@ export default function App() {
   );
 
   const recordDinleForProfile = useCallback(
-    (profileId: string, mode: DinleMode, outcome: RoundOutcome, task?: HomeProgramItem | null): boolean => {
+    (
+      profileId: string,
+      mode: DinleMode,
+      outcome: RoundOutcome,
+      task?: { profileId: string; programId: string; item: HomeProgramItem } | null
+    ): boolean => {
       let didLevelUp = false;
       mutateProfiles((current) => {
         const p = current.find((x) => x.id === profileId);
         if (!p) return current;
-        const isBoundTask = Boolean(task && task.gameId === 'dinle' && (!task.mode || task.mode === mode));
-        const playedLevel = isBoundTask ? task!.level : p.dinleProgress[mode].level;
+        const isBoundTask = Boolean(
+          task &&
+            task.profileId === profileId &&
+            p.activeProgram?.id === task.programId &&
+            task.item.gameId === 'dinle' &&
+            (!task.item.mode || task.item.mode === mode)
+        );
+        const playedLevel = isBoundTask ? task!.item.level : p.dinleProgress[mode].level;
         const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome, {
           suppressAutoLevelUp: isBoundTask,
         });
         didLevelUp = leveledUp;
         if (p.activeProgram) {
           if (isBoundTask) {
-            bumpProgramProgress(p.id, p.activeProgram.id, task!.itemId ?? task!.gameId, p.activeProgram);
+            bumpProgramProgress(p.id, p.activeProgram.id, task!.item.itemId ?? task!.item.gameId, p.activeProgram);
           } else {
             for (const it of p.activeProgram.items) {
               if (it.gameId !== 'dinle') continue;
@@ -506,7 +531,11 @@ export default function App() {
   };
 
   const playFromMenu = (gameId: GameId, item?: HomeProgramItem) => {
-    setActiveTask(item ?? null);
+    if (item && profile?.activeProgram) {
+      setActiveTask({ profileId: profile.id, programId: profile.activeProgram.id, item });
+    } else {
+      setActiveTask(null);
+    }
     if (item) {
       if (gameId === 'dinle') {
         const mode: DinleMode = item.mode === 'bahce' ? 'bahce' : 'koy';
@@ -626,10 +655,16 @@ export default function App() {
   } else if (view.name === 'game') {
     const gameId = view.gameId;
     const pid = profile.id;
-    const boundTask = activeTask && activeTask.gameId === gameId ? activeTask : null;
+    const boundTask =
+      activeTask &&
+      activeTask.profileId === pid &&
+      activeTask.programId === profile.activeProgram?.id &&
+      activeTask.item.gameId === gameId
+        ? activeTask
+        : null;
     const bridge = {
       profile,
-      activeTask: boundTask,
+      activeTask: boundTask?.item ?? null,
       onBack: goHome,
       onRecord: (gid: GameId, outcome: RoundOutcome) => recordRoundForProfile(pid, gid, outcome, boundTask),
       onRecordDinle: (mode: DinleMode, outcome: RoundOutcome) => recordDinleForProfile(pid, mode, outcome, boundTask),

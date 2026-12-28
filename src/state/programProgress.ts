@@ -11,12 +11,22 @@ function key(profileId: string, programId: string): string {
 
 export type ProgramProgress = Record<string, number>;
 
+function sanitizeProgress(raw: unknown): ProgramProgress {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: ProgramProgress = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k] = Math.floor(v);
+    }
+  }
+  return out;
+}
+
 export function loadProgramProgress(profileId: string, programId: string): ProgramProgress {
   try {
     const raw = localStorage.getItem(key(profileId, programId));
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as ProgramProgress;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return sanitizeProgress(JSON.parse(raw));
   } catch {
     return {};
   }
@@ -47,7 +57,11 @@ export function migrateProgramProgressOnce(profileId: string, program: HomeProgr
       typeof next[legacyKey] === 'number' &&
       next[legacyKey] > 0
     ) {
-      next[tid] = (typeof next[tid] === 'number' ? next[tid] : 0) + next[legacyKey];
+      const existingTaskCount = typeof next[tid] === 'number' ? next[tid] : 0;
+      const legacyCount = next[legacyKey];
+      // v2.0.2 tohumlamışsa (existing >= legacy, ör. {ses:3, task-1:4}) mükerrer toplama yapma;
+      // v2.0.1 artığıysa (existing < legacy, ör. {ses:3, task-1:1}) topla -> 4.
+      next[tid] = existingTaskCount >= legacyCount ? existingTaskCount : existingTaskCount + legacyCount;
       delete next[legacyKey];
       claimedLegacyGames.add(legacyKey);
       changed = true;
@@ -110,8 +124,10 @@ export function importAllProgramProgress(map: Record<string, ProgramProgress> | 
     const profileId = compound.slice(0, sep);
     const programId = compound.slice(sep + 2);
     if (!profileId || !programId) continue;
+    const clean = sanitizeProgress(val);
+    if (Object.keys(clean).length === 0) continue;
     try {
-      localStorage.setItem(key(profileId, programId), JSON.stringify(val));
+      localStorage.setItem(key(profileId, programId), JSON.stringify(clean));
     } catch {
       // ignore
     }

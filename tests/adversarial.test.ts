@@ -293,4 +293,80 @@ describe('v2.0.3 Düşmanca & Eşzamanlı Senaryo Testleri (P0 / P1 Kilitleri)',
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: orig });
     }
   });
+
+  it('v2.0.4: deterministik dedupeProfileIds her okumada aynı kararlı kimliği üretir', () => {
+    const store = createMemStorage();
+    store.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        profiles: [
+          { id: 'a', name: 'Birinci', avatar: '🧒', ageGroup: '3-6' },
+          { id: ' a ', name: 'İkinci', avatar: '👧', ageGroup: '3-6' },
+        ],
+      })
+    );
+    const r1 = loadProfilesResult(store).profiles.map((p) => p.id);
+    const r2 = loadProfilesResult(store).profiles.map((p) => p.id);
+    expect(r1).toEqual(['a', 'a__dup_2']);
+    expect(r2).toEqual(r1);
+  });
+
+  it('v2.0.4: v1 12 yıldız -> v2.0 elle L2 -> v2.0.4 geçişinde 12 yıldız sıfırlanmaz', () => {
+    const mid = {
+      id: 'v20_l2',
+      name: 'Z.K.',
+      avatar: '🧒',
+      ageGroup: '3-6' as const,
+      levels: { dinle: 2 },
+      stars: { dinle: 12 },
+      dinleProgress: {
+        koy: { level: 2, starsInLevel: 0, totalStars: 0 },
+        bahce: { level: 1, starsInLevel: 0, totalStars: 0 },
+      },
+      prefs: { dinleMode: 'koy' },
+    } as unknown as Parameters<typeof migrateProfile>[0];
+    const m = migrateProfile(mid);
+    expect(m.dinleProgress.koy.totalStars).toBe(12);
+    expect(m.dinleProgress.koy.level).toBe(2);
+    expect(m.stars.dinle).toBe(12);
+  });
+
+  it('v2.0.4: v2.0.2 artığı {ses:3, task-1:4} göçte 7 olmaz (4 kalır); bozuk progress nesnesi elenir', () => {
+    const mem: Record<string, string> = {};
+    const orig = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => mem[k] ?? null,
+        setItem: (k: string, v: string) => {
+          mem[k] = v;
+        },
+        removeItem: (k: string) => {
+          delete mem[k];
+        },
+      },
+    });
+    try {
+      const prog = {
+        id: 'hp_202',
+        title: 'v202 Test',
+        createdAt: '2026-12-28T00:00:00Z',
+        ageGroup: '3-6' as const,
+        weeklyMinutesGoal: 30,
+        items: [{ itemId: 'task-1', gameId: 'ses' as const, level: 1, targetRounds: 5 }],
+      };
+      mem['dbo_program_progress_p1_hp_202'] = JSON.stringify({ ses: 3, 'task-1': 4 });
+      const res = migrateProgramProgressOnce('p1', prog);
+      expect(res['task-1']).toBe(4);
+      expect(res['ses']).toBeUndefined();
+
+      mem['dbo_program_progress_p1_hp_bad'] = JSON.stringify({ 'task-1': { toString: null }, 'task-2': 2 });
+      const clean = loadProgramProgress('p1', 'hp_bad');
+      expect(clean['task-1']).toBeUndefined();
+      expect(clean['task-2']).toBe(2);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: orig });
+    }
+  });
 });

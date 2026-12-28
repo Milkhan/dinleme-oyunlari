@@ -127,19 +127,21 @@ export type ProfileEditablePatch = Partial<
 >;
 
 /**
- * Tekilleştirme: aynı (veya trim sonrası aynı) kimliğe sahip ikinci kayıt
- * ilk profilin verisini ezmesin diye benzersiz kimlik üretilir.
+ * Deterministik tekilleştirme: aynı (veya trim sonrası aynı) kimliğe sahip ikinci kayda
+ * her okumada aynı sabit kimlik atanır (rastgele id üretip seçili profili kaybetmez).
  */
 export function dedupeProfileIds(profiles: Profile[]): Profile[] {
   const seen = new Set<string>();
-  return profiles.map((p, idx) => {
+  return profiles.map((p) => {
     if (!seen.has(p.id)) {
       seen.add(p.id);
       return p;
     }
-    let nextId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${idx}`;
+    let n = 2;
+    let nextId = `${p.id}__dup_${n}`;
     while (seen.has(nextId)) {
-      nextId = `${nextId}_${Math.random().toString(36).slice(2, 4)}`;
+      n += 1;
+      nextId = `${p.id}__dup_${n}`;
     }
     seen.add(nextId);
     return { ...p, id: nextId };
@@ -236,7 +238,9 @@ export function mutateProfilesInStorage(
     saveProfiles(next, storage);
     return { status: loaded.status, profiles: next, saved: true };
   } catch {
-    return { status: loaded.status, profiles: next, saved: false, saveError: 'quota' };
+    // Kota hatasında bellek içi fallbackList üzerinden güncellenmiş listeyi koru
+    const memNext = dedupeProfileIds(updater(fallbackList));
+    return { status: loaded.status, profiles: memNext, saved: false, saveError: 'quota' };
   }
 }
 
@@ -415,8 +419,7 @@ export function migrateProfile(p: Partial<Profile>): Profile {
     !hasValidRawDinle ||
     (prevSchema < CURRENT_PROFILE_SCHEMA_VERSION &&
       rawDinleSum === 0 &&
-      rawDinleMaxLevel === 1 &&
-      (legacyDinleStars > 0 || legacyDinleLevel > 1));
+      (legacyDinleStars > 0 || (rawDinleMaxLevel === 1 && legacyDinleLevel > 1)));
 
   let dinleProgress: DinleProgress;
   if (!needsLegacyDinleRecovery && hasValidRawDinle) {
@@ -436,21 +439,29 @@ export function migrateProfile(p: Partial<Profile>): Profile {
     const isBahce = dinleMode === 'bahce';
     const koyStars = isBahce ? 0 : legacyDinleStars;
     const bahceStars = isBahce ? legacyDinleStars : 0;
+    const existingKoyLevel = hasValidRawDinle ? clampInt(rawDinle!.koy.level, 1, DINLE_MAX_LEVEL.koy, 1) : 1;
+    const existingBahceLevel = hasValidRawDinle ? clampInt(rawDinle!.bahce.level, 1, DINLE_MAX_LEVEL.bahce, 1) : 1;
     const inferFromStars = hasValidRawDinle && rawDinleSum === 0 && legacyDinleLevel === 1 && legacyDinleStars > 0;
-    const inferredKoyLevel = inferFromStars
-      ? Math.min(DINLE_MAX_LEVEL.koy, Math.floor(koyStars / DINLE_STARS_PER_LEVEL.koy) + 1)
-      : legacyDinleLevel;
-    const inferredBahceLevel = inferFromStars
-      ? Math.min(DINLE_MAX_LEVEL.bahce, Math.floor(bahceStars / DINLE_STARS_PER_LEVEL.bahce) + 1)
-      : legacyDinleLevel;
+    const inferredKoyLevel =
+      existingKoyLevel > 1
+        ? existingKoyLevel
+        : inferFromStars
+          ? Math.min(DINLE_MAX_LEVEL.koy, Math.floor(koyStars / DINLE_STARS_PER_LEVEL.koy) + 1)
+          : legacyDinleLevel;
+    const inferredBahceLevel =
+      existingBahceLevel > 1
+        ? existingBahceLevel
+        : inferFromStars
+          ? Math.min(DINLE_MAX_LEVEL.bahce, Math.floor(bahceStars / DINLE_STARS_PER_LEVEL.bahce) + 1)
+          : legacyDinleLevel;
     dinleProgress = {
       koy: {
-        level: isBahce ? 1 : clampInt(inferredKoyLevel, 1, DINLE_MAX_LEVEL.koy, 1),
+        level: isBahce ? existingKoyLevel : clampInt(inferredKoyLevel, 1, DINLE_MAX_LEVEL.koy, 1),
         starsInLevel: koyStars % DINLE_STARS_PER_LEVEL.koy,
         totalStars: koyStars,
       },
       bahce: {
-        level: isBahce ? clampInt(inferredBahceLevel, 1, DINLE_MAX_LEVEL.bahce, 1) : 1,
+        level: isBahce ? clampInt(inferredBahceLevel, 1, DINLE_MAX_LEVEL.bahce, 1) : existingBahceLevel,
         starsInLevel: bahceStars % DINLE_STARS_PER_LEVEL.bahce,
         totalStars: bahceStars,
       },

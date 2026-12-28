@@ -577,6 +577,14 @@ export async function playSpeechPlan(
   }
   if (sessionId !== playbackSession) return 'static-pack';
 
+  // Heceleme açıkken önce Türkçe TTS dene; yoksa sessiz kalma, doğrudan yapısal statik MP3 planını çal
+  const raw = settings.overrides[fallbackFullText] ?? (settings.syllabify ? syllabifyTurkish(fallbackFullText) : fallbackFullText);
+  const ttsOk = await speakViaWebSpeech(raw, settings, sessionId);
+  if (ttsOk || sessionId !== playbackSession) return 'tts-demo';
+
+  if (normPlan.length > 0 && (await playStaticKeys(normPlan, sessionId, signal, 0.08))) {
+    return 'static-pack';
+  }
   return speakTextInternal(fallbackFullText, settings, sessionId, signal);
 }
 
@@ -705,7 +713,8 @@ export async function playNoiseWithWord(
 
   const leadSec = 0.8;
   const noiseStartTime = ctx.currentTime;
-  const noiseNode = startFilteredNoiseNode(ctx, noiseGain, 4.5);
+  // Uzun yüklemelerde gürültü sözcükten önce kesilmesin diye geniş süre; sözcük bitince onended durdurur
+  const noiseNode = startFilteredNoiseNode(ctx, noiseGain, 20.0);
 
   // Konuşma tamponunu önceden hazırla (önce kullanıcı kaydı, yoksa statik MP3)
   let buffers: Array<{ buffer: AudioBuffer; startSec: number; endSec: number }> | null = null;
@@ -737,10 +746,11 @@ export async function playNoiseWithWord(
   const remainSec = Math.max(0, leadSec - elapsedSec);
 
   if (buffers && buffers.length > 0) {
-    const playAt = ctx.currentTime + remainSec + 0.02;
+    const startOffsetSec = remainSec + 0.02;
+    const playAt = ctx.currentTime + startOffsetSec;
     scheduleSessionTimer(() => {
       if (sessionId === playbackSession) onSpeechStart?.();
-    }, Math.round(remainSec * 1000));
+    }, Math.ceil(startOffsetSec * 1000) + 10);
 
     return new Promise<NoiseWordResult>((resolve) => {
       if (sessionId !== playbackSession) {
