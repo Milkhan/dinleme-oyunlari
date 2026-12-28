@@ -1,16 +1,12 @@
 import {
-  CATEGORIES,
-  COLOR_META,
-  DY_COLOR_TYPES,
   DY_CONTAINERS,
   DY_OBJECTS,
   SCENES,
-  type ColorName,
   type DyContainer,
   type SceneActionDef,
   type SceneDef,
 } from '@/data/activities';
-import type { CategoryKey, DinleMode } from '@/types/game';
+import type { DinleMode } from '@/types/game';
 import { pickN, pickOne, shuffle, type Rng } from '@/engine/random';
 
 export interface DinleTrayItem {
@@ -18,33 +14,37 @@ export interface DinleTrayItem {
   label: string;
   emoji: string;
   iconKey?: string;
-  colorName?: ColorName;
-  colorHex?: string;
-  patternHint?: string;
-  category?: CategoryKey;
 }
 
 export interface DinleStep {
-  /** Bul/göster veya kategori adımında beklenen item id veya kategori */
   targetItemId?: string;
-  targetCategory?: CategoryKey;
-  /** Koy adımında hedef kutu id */
   targetContainerId?: DyContainer['id'];
   clause: string;
-  /** Üstteki ilerleme kutucuğu için simge */
   slotEmoji: string;
 }
 
 export interface DinleRound {
-  mode: Exclude<DinleMode, 'mix'>;
+  mode: DinleMode;
   level: number;
   text: string;
+  /** Yapısal ses planı: her eleman doğrudan statik paketteki tam cümlecik veya bağlaçtır */
+  speechPlan: string[];
   steps: DinleStep[];
   tray: DinleTrayItem[];
   containers?: DyContainer[];
   scene?: SceneDef;
   sceneActions?: SceneActionDef[];
 }
+
+export const DINLE_MAX_LEVEL: Record<DinleMode, number> = {
+  koy: 4,
+  bahce: 2,
+};
+
+export const DINLE_STARS_PER_LEVEL: Record<DinleMode, number> = {
+  koy: 4,
+  bahce: 5,
+};
 
 function capitalizeTr(s: string): string {
   if (!s) return s;
@@ -58,111 +58,27 @@ export function composeInstruction(clauses: string[]): string {
   return `Önce ${clauses[0]}, sonra ${clauses[1]}, en son ${clauses[2]}.`;
 }
 
-function pickVerb(acc: string, dat: string, rng: Rng): string {
-  const v = pickOne(['bul', 'göster', 'seç', 'dokun'] as const, rng);
-  return v === 'dokun' ? `${dat} dokun` : `${acc} ${v}`;
+/**
+ * Yapısal ses planı üretir:
+ * - 1 adım: ["topu kırmızı kutuya koy"]
+ * - 2 adım: ["önce", "topu çocuğa ver", "sonra", "kediyi eve götür"]
+ * - 3 adım: ["önce", c1, "sonra", c2, "en son", c3]
+ * Böylece motor metni kelimelere bölmez; akıcı tam cümlecikler çalınır.
+ */
+export function buildSpeechPlan(clauses: string[]): string[] {
+  if (clauses.length === 0) return [];
+  if (clauses.length === 1) return [clauses[0]];
+  if (clauses.length === 2) return ['önce', clauses[0], 'sonra', clauses[1]];
+  return ['önce', clauses[0], 'sonra', clauses[1], 'en son', clauses[2]];
 }
 
 export function generateDinleRound(
   level: number,
-  requestedMode: DinleMode,
+  mode: DinleMode,
   rng: Rng = Math.random
 ): DinleRound {
-  const mode: Exclude<DinleMode, 'mix'> =
-    requestedMode === 'mix' ? pickOne(['bul', 'koy', 'kat', 'sah'] as const, rng) : requestedMode;
-
-  if (mode === 'bul') {
-    const clamped = Math.max(1, Math.min(5, level));
-    if (clamped === 1 || clamped === 3 || clamped === 5) {
-      const stepCount = clamped === 1 ? 1 : clamped === 3 ? 2 : 3;
-      const traySize = clamped === 1 ? 4 : clamped === 3 ? 5 : 6;
-      const picked = pickN(DY_OBJECTS, traySize, rng);
-      const targets = picked.slice(0, stepCount);
-      const steps: DinleStep[] = targets.map((t) => ({
-        targetItemId: t.id,
-        clause: pickVerb(t.acc, t.dat, rng),
-        slotEmoji: t.emoji,
-      }));
-      return {
-        mode: 'bul',
-        level: clamped,
-        text: composeInstruction(steps.map((s) => s.clause)),
-        steps,
-        tray: shuffle(
-          picked.map((o) => ({ id: o.id, label: o.name, emoji: o.emoji, iconKey: o.iconKey })),
-          rng
-        ),
-      };
-    }
-
-    if (clamped === 2) {
-      // Renk + nesne: aynı türün 4 farklı rengi
-      const typeObj = pickOne(DY_COLOR_TYPES, rng);
-      const availColors = Object.keys(typeObj.colors) as ColorName[];
-      const colors = pickN(availColors, 4, rng);
-      const tray: DinleTrayItem[] = colors.map((c) => ({
-        id: `${c}-${typeObj.type}`,
-        label: `${c} ${typeObj.type}`,
-        emoji: typeObj.colors[c]!,
-        colorName: c,
-        colorHex: COLOR_META[c].hex,
-        patternHint: COLOR_META[c].pattern,
-      }));
-      const targetColor = pickOne(colors, rng);
-      const clause = pickVerb(`${targetColor} ${typeObj.acc}`, `${targetColor} ${typeObj.dat}`, rng);
-      return {
-        mode: 'bul',
-        level: 2,
-        text: composeInstruction([clause]),
-        steps: [
-          {
-            targetItemId: `${targetColor}-${typeObj.type}`,
-            clause,
-            slotEmoji: typeObj.colors[targetColor]!,
-          },
-        ],
-        tray: shuffle(tray, rng),
-      };
-    }
-
-    // Seviye 4: 2 tür x 3 renk = 6 resim, 2 renkli nesne sırayla
-    const twoTypes = pickN(DY_COLOR_TYPES, 2, rng);
-    const tray: DinleTrayItem[] = [];
-    for (const tp of twoTypes) {
-      const cols = pickN(Object.keys(tp.colors) as ColorName[], 3, rng);
-      for (const c of cols) {
-        tray.push({
-          id: `${c}-${tp.type}`,
-          label: `${c} ${tp.type}`,
-          emoji: tp.colors[c]!,
-          colorName: c,
-          colorHex: COLOR_META[c].hex,
-          patternHint: COLOR_META[c].pattern,
-        });
-      }
-    }
-    const chosen = pickN(tray, 2, rng);
-    const steps: DinleStep[] = chosen.map((item) => {
-      const [col, tpName] = item.id.split('-') as [ColorName, 'kalp' | 'top' | 'kare' | 'kitap'];
-      const tp = DY_COLOR_TYPES.find((x) => x.type === tpName)!;
-      return {
-        targetItemId: item.id,
-        clause: pickVerb(`${col} ${tp.acc}`, `${col} ${tp.dat}`, rng),
-        slotEmoji: item.emoji,
-      };
-    });
-    return {
-      mode: 'bul',
-      level: 4,
-      text: composeInstruction(steps.map((s) => s.clause)),
-      steps,
-      tray: shuffle(tray, rng),
-    };
-  }
-
   if (mode === 'koy') {
-    // Şartname 6.8b: en çok seviye 4
-    const clamped = Math.max(1, Math.min(4, level));
+    const clamped = Math.max(1, Math.min(DINLE_MAX_LEVEL.koy, level));
     const [stepCount, traySize] = [
       [1, 3],
       [1, 5],
@@ -180,10 +96,12 @@ export function generateDinleRound(
         slotEmoji: t.emoji,
       };
     });
+    const clauses = steps.map((s) => s.clause);
     return {
       mode: 'koy',
       level: clamped,
-      text: composeInstruction(steps.map((s) => s.clause)),
+      text: composeInstruction(clauses),
+      speechPlan: buildSpeechPlan(clauses),
       steps,
       tray: shuffle(
         picked.map((o) => ({ id: o.id, label: o.name, emoji: o.emoji, iconKey: o.iconKey })),
@@ -193,94 +111,33 @@ export function generateDinleRound(
     };
   }
 
-  if (mode === 'kat') {
-    // Şartname 6.8c: en çok seviye 4, her hedef kategoriden tam 1 resim
-    const clamped = Math.max(1, Math.min(4, level));
-    const [stepCount, traySize] = [
-      [1, 4],
-      [2, 5],
-      [2, 6],
-      [3, 6],
-    ][clamped - 1];
-    const allCats = Object.keys(CATEGORIES) as CategoryKey[];
-    const targetCats = pickN(allCats, stepCount, rng);
-    const nonTargetCats = allCats.filter((c) => !targetCats.includes(c));
+  // mode === 'bahce' (v2.0: Yalnız Bahçe, 2 seviye: L1 = 1 yönerge, L2 = tam 2 yönerge)
+  const clamped = Math.max(1, Math.min(DINLE_MAX_LEVEL.bahce, level));
+  const scene = SCENES.find((s) => s.id === 'bahce') ?? SCENES[0];
+  const allActions: SceneActionDef[] = [...scene.moveActions, ...scene.tapActions];
 
-    const tray: DinleTrayItem[] = [];
-    for (const tc of targetCats) {
-      const item = pickOne(CATEGORIES[tc].items, rng);
-      tray.push({
-        id: `${tc}-${item.id}`,
-        label: item.name,
-        emoji: item.emoji,
-        iconKey: item.iconKey,
-        category: tc,
-      });
+  let actions: SceneActionDef[] = [];
+  if (clamped === 1) {
+    // Seviye 1: Tek yönerge (ör. "Topu çocuğa ver." gibi taşıma öncelikli, tüm tek adımlar dahil)
+    const pool = rng() < 0.7 ? scene.moveActions : scene.tapActions;
+    actions = [pickOne(pool, rng)];
+  } else {
+    // Seviye 2: Garantili tam 2 çakışmayan yönerge (ör. "Önce topu çocuğa ver, sonra kediyi eve götür.")
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const first = pickOne(scene.moveActions, rng);
+      const used = new Set<string>([first.sourceId, ...(first.targetId ? [first.targetId] : [])]);
+      const seconds = shuffle(allActions, rng).filter(
+        (a) => !used.has(a.sourceId) && (!a.targetId || !used.has(a.targetId))
+      );
+      if (seconds.length > 0) {
+        actions = [first, seconds[0]];
+        break;
+      }
     }
-
-    const fillerPool = nonTargetCats.flatMap((c) =>
-      CATEGORIES[c].items.map((i) => ({
-        id: `${c}-${i.id}`,
-        label: i.name,
-        emoji: i.emoji,
-        iconKey: i.iconKey,
-        category: c,
-      }))
-    );
-    const fillers = pickN(fillerPool, traySize - tray.length, rng);
-    tray.push(...fillers);
-
-    const steps: DinleStep[] = targetCats.map((tc) => {
-      const verb = pickOne(['bul', 'göster', 'seç'] as const, rng);
-      return {
-        targetCategory: tc,
-        clause: `bir ${tc} ${verb}`,
-        slotEmoji: CATEGORIES[tc].emoji,
-      };
-    });
-
-    return {
-      mode: 'kat',
-      level: clamped,
-      text: composeInstruction(steps.map((s) => s.clause)),
-      steps,
-      tray: shuffle(tray, rng),
-    };
-  }
-
-  // mode === 'sah' (Bahçe / Çiftlik sahneleri, 5 seviye)
-  const clamped = Math.max(1, Math.min(5, level));
-  const scene = pickOne(SCENES, rng);
-  const usedObjects = new Set<string>();
-
-  const pickDistinctAction = (pool: SceneActionDef[]): SceneActionDef | null => {
-    const candidates = shuffle(pool, rng).filter((a) => {
-      if (usedObjects.has(a.sourceId)) return false;
-      if (a.targetId && usedObjects.has(a.targetId)) return false;
-      return true;
-    });
-    if (candidates.length === 0) return null;
-    const chosen = candidates[0];
-    usedObjects.add(chosen.sourceId);
-    if (chosen.targetId) usedObjects.add(chosen.targetId);
-    return chosen;
-  };
-
-  const actions: SceneActionDef[] = [];
-  const plan: Array<'tap' | 'move'> =
-    clamped === 1
-      ? ['tap']
-      : clamped === 2
-        ? ['move']
-        : clamped === 3
-          ? shuffle(['tap', 'move'] as const, rng)
-          : clamped === 4
-            ? ['move', 'move']
-            : shuffle(['tap', 'move', 'move'] as const, rng);
-
-  for (const kind of plan) {
-    const act = pickDistinctAction(kind === 'tap' ? scene.tapActions : scene.moveActions);
-    if (act) actions.push(act);
+    if (actions.length < 2) {
+      // Deterministik yedek çift (çakışmasız)
+      actions = [scene.moveActions[0], scene.moveActions[1]];
+    }
   }
 
   const steps: DinleStep[] = actions.map((a) => {
@@ -291,11 +148,13 @@ export function generateDinleRound(
       slotEmoji: src?.emoji ?? '⭐',
     };
   });
+  const clauses = actions.map((a) => a.text);
 
   return {
-    mode: 'sah',
+    mode: 'bahce',
     level: clamped,
-    text: composeInstruction(actions.map((a) => a.text)),
+    text: composeInstruction(clauses),
+    speechPlan: buildSpeechPlan(clauses),
     steps,
     tray: [],
     scene,

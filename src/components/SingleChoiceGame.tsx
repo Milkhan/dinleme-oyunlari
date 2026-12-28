@@ -5,6 +5,7 @@ import { appendConfusionRecord } from '@/engine/storage';
 import {
   detectSingleChannelOutput,
   playFilteredNoise,
+  playSfx,
   playSuccessChime,
   playTone,
   speakText,
@@ -41,7 +42,6 @@ interface Props extends GameBridge {
 const KTG_MODES: Array<{ value: KategoriGameMode; label: string }> = [
   { value: 'hangi', label: 'Hangisi?' },
   { value: 'degil', label: 'Hangisi değil?' },
-  { value: 'ayir', label: 'Hangi grup?' },
 ];
 
 const KTG_FILTERS: Array<{ value: CategoryKey | 'hepsi'; label: string }> = [
@@ -58,6 +58,7 @@ function stimulusDurationMs(round: SingleChoiceRound, rate: number): number {
     const gap = s.gapSec ?? 0.4;
     return Math.round((n * s.duration + (n - 1) * gap) * 1000) + 250;
   }
+  if (s.kind === 'sfx') return 2200;
   if (s.kind === 'noise-word') return estimateSpeechMs(s.text, rate) + 1600;
   return estimateSpeechMs(s.text, rate);
 }
@@ -86,6 +87,7 @@ export function SingleChoiceGame(props: Props) {
   const [wrong, setWrong] = useState<{ value: string; n: number } | null>(null);
   const [triedWrong, setTriedWrong] = useState<Set<string>>(new Set());
   const [playing, setPlaying] = useState(false);
+  const [answerable, setAnswerable] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
   const [showText, setShowText] = useState(false);
 
@@ -100,13 +102,16 @@ export function SingleChoiceGame(props: Props) {
       if (isRepeat) repeatCount.current += 1;
       const v = voiceRef.current;
       const s = r.stimulus;
+      setAnswerable(true);
       if (s.kind === 'word') {
         void speakText(s.text, v);
+      } else if (s.kind === 'sfx') {
+        void playSfx(s.id, s.fallbackText);
       } else if (s.kind === 'tone') {
         const n = s.repeatCount ?? 1;
         const gap = s.gapSec ?? 0.4;
         for (let i = 0; i < n; i++) {
-          playTone(s.freq, i * (s.duration + gap), s.duration, s.pan ?? 0, 0.2, s.wave);
+          playTone(s.freq, i * (s.duration + gap), s.duration, s.pan ?? 0, 0.25, s.wave);
         }
       } else {
         const ms = estimateSpeechMs(s.text, v.rate);
@@ -129,6 +134,7 @@ export function SingleChoiceGame(props: Props) {
       confusablePair: p.prefs.confusablePair,
       kategoriMode: p.prefs.kategoriGameMode,
       kategoriFilter: p.prefs.kategoriFilter,
+      bagScope: p.id,
     });
     hadMistake.current = false;
     repeatCount.current = 0;
@@ -138,7 +144,8 @@ export function SingleChoiceGame(props: Props) {
     setWrong(null);
     setTriedWrong(new Set());
     setPlaying(false);
-    timers.schedule(() => playStimulus(r, false), 650);
+    setAnswerable(false);
+    timers.schedule(() => playStimulus(r, false), 550);
   }, [gameId, playStimulus, timers]);
 
   // Yeni tur: oyun başlarken ve yetişkin ayar değiştirince
@@ -161,7 +168,7 @@ export function SingleChoiceGame(props: Props) {
   };
 
   const onPick = (opt: GameOption) => {
-    if (!round || solved || phase !== 'play') return;
+    if (!round || solved || phase !== 'play' || !answerable) return;
     const ok = opt.value === round.answer;
 
     if (gameId === 'ses' && !confusionLogged.current && round.pairKey) {
@@ -172,6 +179,9 @@ export function SingleChoiceGame(props: Props) {
         chosen: opt.value,
         correct: ok,
         timestamp: new Date().toISOString(),
+        taskType: round.taskType ?? 'word',
+        stimulusText: round.stimulusText,
+        level: round.level,
       };
       props.onUpdateProfile((p) => appendConfusionRecord(p, rec));
     }
@@ -258,7 +268,7 @@ export function SingleChoiceGame(props: Props) {
       ) : null}
       {round?.stimulus.kind === 'noise-word' ? (
         <p className="adult-note">
-          <strong>{round.stimulus.snrLabel}.</strong> Ev alıştırmasıdır; kalibre klinik SNR ölçümü değildir.
+          <strong>{round.stimulus.snrLabel}.</strong> Etkinlik sırasında odadaki diğer gürültüleri (TV, konuşma vb.) mümkün olduğunca azaltın.
         </p>
       ) : null}
     </>
@@ -355,6 +365,15 @@ export function SingleChoiceGame(props: Props) {
 /* ================================================================== */
 
 function OptionArt({ gameId, option }: { gameId: SingleChoiceGameId; option: GameOption }) {
+  if (option.letterBadge) {
+    return (
+      <span className="count-art" aria-hidden>
+        <span className="count-art__num" style={{ fontSize: '3.2rem', lineHeight: 1 }}>
+          {option.letterBadge}
+        </span>
+      </span>
+    );
+  }
   if (gameId === 'kackere') {
     const n = Number(option.value);
     return (
@@ -452,8 +471,7 @@ function StereoCheck({ onDone }: { onDone: () => void }) {
       <h2 className="intro__title">İki hoparlör ya da kulaklık gerekir</h2>
       <ul className="check-list">
         <li>Sesi tabletin tek hoparlöründen değil, iki ayrı hoparlörden veya kulaklıktan verin.</li>
-        <li>Kulak arkası cihaz kullanan çocuklarda kulaklık cihaza çok yakınsa ötme (çınlama) olabilir; ses düzeyini düşük tutun.</li>
-        <li>Bu etkinlik ev alıştırmasıdır; yön bulma (lokalizasyon) testi yerine geçmez.</li>
+        <li>İşitme cihazı kullanan çocuklarda kulaklık cihaza çok yakınsa ötme olabilir; kalıbı kontrol edip dikkatli ilerleyin.</li>
       </ul>
       {mono ? (
         <div className="callout callout--warn" role="alert">
@@ -488,7 +506,7 @@ function StereoCheck({ onDone }: { onDone: () => void }) {
 function PairSelector({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <div className="chip-group" role="group" aria-label="Ses çifti">
-      <span className="chip-group__label">Ses çifti (kolaydan zora)</span>
+      <span className="chip-group__label">Ses çifti</span>
       <div className="pair-grid">
         {CONFUSABLE_PAIRS.map((g) => (
           <button
@@ -497,7 +515,6 @@ function PairSelector({ value, onChange }: { value: string; onChange: (v: string
             className={cx('pair-chip', value === g.key && 'is-active')}
             aria-pressed={value === g.key}
             onClick={() => onChange(g.key)}
-            title={g.featureNote}
           >
             <span className="pair-chip__label">{g.label}</span>
             <span className={`pair-chip__diff pair-chip__diff--${g.difficulty}`}>{DIFFICULTY_LABEL[g.difficulty]}</span>
@@ -513,9 +530,6 @@ function PairSelector({ value, onChange }: { value: string; onChange: (v: string
           <span className="pair-chip__diff">Tümü</span>
         </button>
       </div>
-      {value !== 'mix' ? (
-        <p className="chip-group__note">{CONFUSABLE_PAIRS.find((g) => g.key === value)?.featureNote}</p>
-      ) : null}
     </div>
   );
 }

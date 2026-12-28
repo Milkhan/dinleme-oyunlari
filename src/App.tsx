@@ -3,12 +3,13 @@ import { RefreshCw, WifiOff } from 'lucide-react';
 import {
   applyHomeProgramToProfile,
   loadProfiles,
+  recordDinleOutcome,
   recordRoundOutcome,
   saveProfiles,
 } from '@/engine/storage';
 import { decodeHomeProgram } from '@/engine/homeProgram';
 import { loadVoiceSettings, saveVoiceSettings, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
-import type { GameId, HomeProgram, Profile } from '@/types/game';
+import type { DinleMode, GameId, HomeProgram, Profile } from '@/types/game';
 import { guardRoute, parsePath, readNavState, routePath, type NavState, type Route } from '@/router';
 import { bumpProgramProgress } from '@/state/programProgress';
 import { applyPwaUpdate, dismissPwa, subscribePwa, type PwaState } from '@/state/pwa';
@@ -301,6 +302,24 @@ export default function App() {
     [commit]
   );
 
+  const recordDinle = useCallback(
+    (mode: DinleMode, outcome: RoundOutcome): boolean => {
+      const id = activeIdRef.current;
+      const p = profilesRef.current.find((x) => x.id === id);
+      if (!p) return false;
+      const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome);
+      commit(profilesRef.current.map((x) => (x.id === p.id ? updated : x)));
+      if (
+        p.activeProgram &&
+        p.activeProgram.items.some((it) => it.gameId === 'dinle' && (!it.mode || it.mode === mode))
+      ) {
+        bumpProgramProgress(p.id, p.activeProgram.id, 'dinle');
+      }
+      return leveledUp;
+    },
+    [commit]
+  );
+
   /* ----------------------------- #program=... yakalama ----------------------------- */
 
   useEffect(() => {
@@ -477,7 +496,7 @@ export default function App() {
     content = <SummaryScreen profile={profile} onBack={goHome} />;
   } else if (view.name === 'game') {
     const gameId = view.gameId;
-    const bridge = { profile, onBack: goHome, onRecord: recordRound, onUpdateProfile: updateActive };
+    const bridge = { profile, onBack: goHome, onRecord: recordRound, onRecordDinle: recordDinle, onUpdateProfile: updateActive };
     if (gameId === 'kesfet') {
       content = <KesfetScreen key={gameId} voice={voice} onBack={goHome} />;
     } else if (gameId === 'ktgt') {

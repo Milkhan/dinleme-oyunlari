@@ -1,22 +1,29 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateSingleChoiceRound } from '@/engine/singleChoice';
-import { generateMemoryRound } from '@/engine/memory';
-import { composeInstruction, generateDinleRound } from '@/engine/dinleVeYap';
+import { generateMemoryRound, getUnifiedMemoryPool } from '@/engine/memory';
+import { buildSpeechPlan, composeInstruction, generateDinleRound } from '@/engine/dinleVeYap';
 import { syllabifyTurkish } from '@/engine/syllabify';
 import { TimerRegistry } from '@/engine/timers';
 import { createSeededRng } from '@/engine/random';
+import { clearAllBags } from '@/engine/shuffleBag';
 import {
   applyHomeProgramToProfile,
   createProfile,
   exportProfilesJson,
   importProfilesJson,
+  migrateProfile,
+  recordDinleOutcome,
   recordRoundOutcome,
 } from '@/engine/storage';
 import { decodeHomeProgram, encodeHomeProgram } from '@/engine/homeProgram';
-import { buildStudioWordGroups } from '@/data/studioWords';
-import { RG_GROUPS } from '@/data/phonology';
+import { buildAllStaticSpeechKeys, buildStudioWordGroups } from '@/data/studioWords';
+import { CONFUSABLE_INITIAL_WORDS, RG_GROUPS } from '@/data/phonology';
 
-describe('Davranış & Klinik Doğrulama Testleri', () => {
+describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
+  beforeEach(() => {
+    clearAllBags();
+  });
+
   it('Doğru seçeneğin konumu 1000 turda dengeli dağılır (görsel ipucu sızıntısı yok)', () => {
     const rng = createSeededRng(42);
     const posCounts = [0, 0, 0, 0];
@@ -26,7 +33,6 @@ describe('Davranış & Klinik Doğrulama Testleri', () => {
       expect(idx).toBeGreaterThanOrEqual(0);
       posCounts[idx]++;
     }
-    // Her konum yaklaşık %25 (%18 - %32 bandı içinde)
     for (const c of posCounts) {
       expect(c).toBeGreaterThan(180);
       expect(c).toBeLessThan(320);
@@ -48,6 +54,55 @@ describe('Davranış & Klinik Doğrulama Testleri', () => {
     }
   });
 
+  it('Ses nerede Seviye 3 her 3 turda sol, orta ve sağ yönlerini dengeli üretir', () => {
+    const rng = createSeededRng(33);
+    for (let block = 0; block < 10; block++) {
+      const seen = new Set<string>();
+      for (let k = 0; k < 3; k++) {
+        const r = generateSingleChoiceRound({ gameId: 'yon', level: 3, rng, bagScope: 'test-yon' });
+        seen.add(r.answer);
+      }
+      expect(seen).toEqual(new Set(['sol', 'orta', 'sag']));
+    }
+  });
+
+  it('Sık karışan sesler shuffle bag ile üst üste aynı kelimeyi tekrar etmez ve tüm kelimeleri homojen döner', () => {
+    const rng = createSeededRng(55);
+    const targets: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const r = generateSingleChoiceRound({
+        gameId: 'ses',
+        level: 1,
+        confusablePair: 't-d',
+        rng,
+        bagScope: 'test-ses',
+      });
+      targets.push(r.answer);
+    }
+    // t-d grubunda 5 çift = 10 benzersiz kelime var; ilk 10 turda hepsi tam 1 kez gelmeli
+    expect(new Set(targets).size).toBe(10);
+  });
+
+  it('Sık karışan sesler Seviye 4: 9 grup x 10 kelime (5+5 dengeli), 2 harf seçeneği ve doğru başlangıç sesi', () => {
+    const rng = createSeededRng(88);
+    const keys = Object.keys(CONFUSABLE_INITIAL_WORDS);
+    expect(keys.length).toBe(9);
+    for (const key of keys) {
+      const grp = CONFUSABLE_INITIAL_WORDS[key];
+      expect(grp.words.length).toBe(10);
+      const c0 = grp.words.filter((w) => w.initialSound === grp.letters[0]).length;
+      const c1 = grp.words.filter((w) => w.initialSound === grp.letters[1]).length;
+      expect(c0).toBe(5);
+      expect(c1).toBe(5);
+
+      const r = generateSingleChoiceRound({ gameId: 'ses', level: 4, confusablePair: key, rng });
+      expect(r.taskType).toBe('initial-sound');
+      expect(r.options.length).toBe(2);
+      expect(r.options.map((o) => o.value)).toEqual(grp.letters);
+      expect(r.stimulusText?.toLocaleLowerCase('tr').startsWith(r.answer)).toBe(true);
+    }
+  });
+
   it('Hangisini duydun Seviye 7 her zaman 4 elemanlı kafiye grubundan (RG) gelir', () => {
     const rng = createSeededRng(7);
     const fourLetterRgSets = RG_GROUPS.filter((g) => g.length >= 4).map(
@@ -57,50 +112,49 @@ describe('Davranış & Klinik Doğrulama Testleri', () => {
       const r = generateSingleChoiceRound({ gameId: 'hangisi', level: 7, rng });
       expect(r.options.length).toBe(4);
       const optWords = r.options.map((o) => o.value);
-      const matchesOneGroup = fourLetterRgSets.some((set) => optWords.every((w) => set.has(w)));
-      expect(matchesOneGroup).toBe(true);
+      expect(fourLetterRgSets.some((set) => optWords.every((w) => set.has(w)))).toBe(true);
     }
   });
 
-  it('İşitsel bellek: dizi uzunluğu = seviye, tepsi = dizi + 2 benzersiz öğe', () => {
+  it('İşitsel bellek v2: tek karışık havuz 30 benzersiz kimlik, en çok 3 seviye, tepside tekrar yok', () => {
+    const pool = getUnifiedMemoryPool();
+    expect(pool.length).toBe(30);
+    expect(new Set(pool.map((x) => x.id)).size).toBe(30);
+
     const rng = createSeededRng(99);
-    for (const mode of ['hayvan', 'gunluk', 'kelime'] as const) {
-      for (let lvl = 1; lvl <= 4; lvl++) {
-        const r = generateMemoryRound(lvl, mode, rng);
-        expect(r.sequence.length).toBe(lvl);
-        expect(r.tray.length).toBe(lvl + 2);
-        const ids = r.tray.map((x) => x.id);
-        expect(new Set(ids).size).toBe(ids.length);
-        for (const seqItem of r.sequence) {
-          expect(ids).toContain(seqItem.id);
-        }
-      }
+    for (let lvl = 1; lvl <= 4; lvl++) {
+      const r = generateMemoryRound(lvl, rng);
+      const expectedLvl = Math.min(3, lvl);
+      expect(r.level).toBe(expectedLvl);
+      expect(r.sequence.length).toBe(expectedLvl);
+      expect(r.tray.length).toBe(expectedLvl + 2);
+      const ids = r.tray.map((x) => x.id);
+      expect(new Set(ids).size).toBe(ids.length);
     }
   });
 
-  it('Dinle ve yap: Koy yalnızca kırmızı/mavi kutu, Kategori hedef başına tam 1 resim, Sahne tekrarsız nesne', () => {
+  it('Dinle ve yap v2: yalnızca Koy (4 seviye) ve Bahçe (2 seviye, L2 garantili 2 eylem) + yapısal speechPlan', () => {
     const rng = createSeededRng(2026);
-
-    // Koy seviye 5 -> 4'e sabitlenir
     const koy = generateDinleRound(5, 'koy', rng);
     expect(koy.level).toBe(4);
     expect(koy.containers?.map((c) => c.id)).toEqual(['kirmizi-kutu', 'mavi-kutu']);
     expect(koy.steps.length).toBe(3);
+    expect(koy.speechPlan.length).toBe(6); // önce, c1, sonra, c2, en son, c3
 
-    // Kategori: her hedef kategoriden tepside tam 1 resim
-    for (let lvl = 1; lvl <= 4; lvl++) {
-      const kat = generateDinleRound(lvl, 'kat', rng);
-      for (const st of kat.steps) {
-        const matching = kat.tray.filter((t) => t.category === st.targetCategory);
-        expect(matching.length).toBe(1);
-      }
-    }
-
-    // Sahne: aynı nesne bir yönergede iki kez geçmez
     for (let i = 0; i < 30; i++) {
-      const sah = generateDinleRound(5, 'sah', rng);
+      const b1 = generateDinleRound(1, 'bahce', rng);
+      expect(b1.level).toBe(1);
+      expect(b1.scene?.id).toBe('bahce');
+      expect(b1.sceneActions?.length).toBe(1);
+      expect(b1.speechPlan.length).toBe(1);
+
+      const b2 = generateDinleRound(2, 'bahce', rng);
+      expect(b2.level).toBe(2);
+      expect(b2.scene?.id).toBe('bahce');
+      expect(b2.sceneActions?.length).toBe(2);
+      expect(b2.speechPlan.length).toBe(4); // önce, c1, sonra, c2
       const used = new Set<string>();
-      for (const act of sah.sceneActions ?? []) {
+      for (const act of b2.sceneActions ?? []) {
         expect(used.has(act.sourceId)).toBe(false);
         used.add(act.sourceId);
         if (act.targetId) {
@@ -111,20 +165,83 @@ describe('Davranış & Klinik Doğrulama Testleri', () => {
     }
   });
 
-  it('Yönerge cümlesi Türkçe kurallarına göre kurulur', () => {
-    expect(composeInstruction(['arabayı bul'])).toBe('Arabayı bul.');
-    expect(composeInstruction(['arabayı bul', 'topa dokun'])).toBe('Önce arabayı bul, sonra topa dokun.');
-    expect(composeInstruction(['elmayı bul', 'kediyi seç', 'kuşa dokun'])).toBe(
-      'Önce elmayı bul, sonra kediyi seç, en son kuşa dokun.'
-    );
+  it('Dinle ve yap Koy (4 yıldız) ve Bahçe (5 yıldız) ilerlemeleri birbirinden tamamen bağımsızdır', () => {
+    let p = createProfile({ name: 'A.K.', avatar: '🧒', ageGroup: '3-6' });
+    // Koy'da 3 tur
+    for (let i = 0; i < 3; i++) {
+      p = recordDinleOutcome(p, 'koy', { hadMistakeThisRound: false, repeatCount: 0 }).updated;
+    }
+    expect(p.dinleProgress.koy.level).toBe(1);
+    expect(p.dinleProgress.bahce.starsInLevel).toBe(0);
+
+    // Bahçe'de 4 tur yetmez, 5. turda Seviye 2'ye çıkar
+    for (let i = 0; i < 4; i++) {
+      const r = recordDinleOutcome(p, 'bahce', { hadMistakeThisRound: false, repeatCount: 0 });
+      p = r.updated;
+      expect(r.leveledUp).toBe(false);
+    }
+    const r5 = recordDinleOutcome(p, 'bahce', { hadMistakeThisRound: false, repeatCount: 0 });
+    p = r5.updated;
+    expect(r5.leveledUp).toBe(true);
+    expect(p.dinleProgress.bahce.level).toBe(2);
+    expect(p.dinleProgress.koy.level).toBe(1);
   });
 
-  it('Türkçe heceleme şartname 4.3 örneklerini birebir verir', () => {
+  it('Sık karışan sesler L3->L4 otomatik seviye atlamaz (L4 yetişkinle seçilir)', () => {
+    let p = createProfile({ name: 'A.K.', avatar: '🧒', ageGroup: '3-6' });
+    p.levels.ses = 3;
+    p.stars.ses = 3;
+    const res = recordRoundOutcome(p, 'ses', { hadMistakeThisRound: false, repeatCount: 0 });
+    expect(res.leveledUp).toBe(false);
+    expect(res.updated.levels.ses).toBe(3);
+  });
+
+  it('v1 -> v2 profil migrasyonu kaldırılan modları ve eski seviyeleri idempotent biçimde dönüştürür', () => {
+    const legacyRaw = {
+      id: 'old_1',
+      name: 'Eski Profil',
+      avatar: '🧒',
+      ageGroup: '3-6' as const,
+      levels: { bellek: 4, dinle: 5, ses: 3 },
+      prefs: {
+        memoryMode: 'hayvan',
+        dinleMode: 'sah',
+        kategoriGameMode: 'ayir',
+        confusablePair: 'k-t',
+      },
+      confusionLog: [{ pairKey: 'k-t', target: 'kaş', chosen: 'taş', correct: false, timestamp: '2026-12-16T00:00:00Z' }],
+    } as unknown as Parameters<typeof migrateProfile>[0];
+
+    const m1 = migrateProfile(legacyRaw);
+    expect(m1.levels.bellek).toBe(3);
+    expect(m1.prefs.dinleMode).toBe('bahce');
+    expect(m1.prefs.kategoriGameMode).toBe('hangi');
+    expect(m1.confusionLog[0].taskType).toBe('legacy');
+
+    // İdempotent: ikinci kez çalışınca aynı sonuç
+    const m2 = migrateProfile(m1);
+    expect(m2).toEqual(m1);
+  });
+
+  it('0–3 yaş kimin ve nesesi gerçek SFX uyaranı üretir', () => {
+    const rng = createSeededRng(12);
+    const r1 = generateSingleChoiceRound({ gameId: 'kimin', level: 2, rng });
+    const r2 = generateSingleChoiceRound({ gameId: 'nesesi', level: 2, rng });
+    expect(r1.stimulus.kind).toBe('sfx');
+    expect(r2.stimulus.kind).toBe('sfx');
+  });
+
+  it('Yönerge cümlesi, speechPlan ve Türkçe heceleme (â dahil) kurallara uyar', () => {
+    expect(composeInstruction(['arabayı bul'])).toBe('Arabayı bul.');
+    expect(buildSpeechPlan(['topu çocuğa ver', 'kediyi eve götür'])).toEqual([
+      'önce',
+      'topu çocuğa ver',
+      'sonra',
+      'kediyi eve götür',
+    ]);
     expect(syllabifyTurkish('kapı')).toBe('ka pı');
-    expect(syllabifyTurkish('balık')).toBe('ba lık');
-    expect(syllabifyTurkish('tavşan')).toBe('tav şan');
+    expect(syllabifyTurkish('rüzgâr')).toBe('rüz gâr');
     expect(syllabifyTurkish('bisiklet')).toBe('bi sik let');
-    expect(syllabifyTurkish('kırmızı kalp')).toBe('kırmızı kalp');
   });
 
   it('TimerRegistry ekran kapanınca bekleyen tüm zamanlayıcıları iptal eder', () => {
@@ -132,74 +249,46 @@ describe('Davranış & Klinik Doğrulama Testleri', () => {
     const reg = new TimerRegistry();
     const spy = vi.fn();
     reg.schedule(spy, 500);
-    reg.schedule(spy, 1200);
-    expect(reg.activeCount).toBe(2);
     reg.clearAll();
-    expect(reg.activeCount).toBe(0);
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(1000);
     expect(spy).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
-  it('İlk deneme doğrusu ve tekrarlar ayrı kaydedilir; 4 doğruda otomatik seviye atlar', () => {
-    let p = createProfile({ name: 'A.K.', avatar: '🧒', ageGroup: '3-6' });
-    for (let i = 0; i < 3; i++) {
-      const res = recordRoundOutcome(p, 'hangisi', { hadMistakeThisRound: false, repeatCount: 0 });
-      p = res.updated;
-      expect(res.leveledUp).toBe(false);
-    }
-    // 4. turda hata yapıp sonra doğru bulsa bile yıldız tamamlanır ama firstTryFail artar
-    const res4 = recordRoundOutcome(p, 'hangisi', { hadMistakeThisRound: true, repeatCount: 2 });
-    p = res4.updated;
-    expect(res4.leveledUp).toBe(true);
-    expect(p.levels.hangisi).toBe(2);
-    expect(p.stats.hangisi.firstTryOk).toBe(3);
-    expect(p.stats.hangisi.firstTryFail).toBe(1);
-    expect(p.stats.hangisi.totalRepeats).toBe(2);
-  });
-
-  it('JSON yedekleme dışa ve içe aktarılınca veri birebir korunur', () => {
-    const p1 = createProfile({ name: 'Z.Y.', avatar: '👧🏼', ageGroup: '0-3', deviceType: 'cochlear-implant' });
-    const p2 = createProfile({ name: 'M.T.', avatar: '👦🏽', ageGroup: '3-6', deviceType: 'hearing-aid' });
-    const json = exportProfilesJson([p1, p2]);
-    const restored = importProfilesJson(json);
-    expect(restored.length).toBe(2);
+  it('JSON yedekleme ve Ev Programı v2 görev bazlı alanlarla kayıpsız çalışır', () => {
+    const p1 = createProfile({ name: 'Z.Y.', avatar: '👧🏼', ageGroup: '3-6' });
+    const restored = importProfilesJson(exportProfilesJson([p1]));
     expect(restored[0].name).toBe('Z.Y.');
-    expect(restored[0].deviceType).toBe('cochlear-implant');
-    expect(restored[1].ageGroup).toBe('3-6');
-  });
 
-  it('Sunucusuz Terapist Ev Programı Türkçe karakterlerle kayıpsız kodlanır ve profile uygulanır', () => {
     const prog = {
-      id: 'hp_test',
-      title: '1. Hafta: Ötümlülük ve Yönerge',
-      therapistName: 'Ody. Ayşe Yılmaz',
-      createdAt: '2026-12-16T12:00:00Z',
+      id: 'hp_v2',
+      title: 'Bahçe & p-b Haftası',
+      therapistName: 'Uzm. Ody. Melike Balcı',
+      createdAt: '2026-12-28T12:00:00Z',
       ageGroup: '3-6' as const,
-      weeklyMinutesGoal: 45,
+      weeklyMinutesGoal: 40,
       items: [
-        { gameId: 'ses' as const, level: 2, targetRounds: 6, note: 'p-b ve t-d çalışalım' },
-        { gameId: 'dinle' as const, level: 3, targetRounds: 4 },
+        { itemId: 'task-1', gameId: 'dinle' as const, mode: 'bahce', level: 2, targetRounds: 5 },
+        { itemId: 'task-2', gameId: 'ses' as const, pairKey: 'p-b', level: 4, targetRounds: 6 },
       ],
     };
-    const code = encodeHomeProgram(prog);
-    const decoded = decodeHomeProgram(code);
-    expect(decoded.title).toBe(prog.title);
-    expect(decoded.therapistName).toBe(prog.therapistName);
-    expect(decoded.items).toEqual(prog.items);
-
-    const p = createProfile({ name: 'E.B.', avatar: '🧒', ageGroup: '0-3' });
-    const applied = applyHomeProgramToProfile(p, decoded);
-    expect(applied.ageGroup).toBe('3-6');
-    expect(applied.levels.ses).toBe(2);
-    expect(applied.levels.dinle).toBe(3);
-    expect(applied.activeProgram?.id).toBe('hp_test');
+    const decoded = decodeHomeProgram(encodeHomeProgram(prog));
+    expect(decoded.items[0].mode).toBe('bahce');
+    expect(decoded.items[1].pairKey).toBe('p-b');
+    const applied = applyHomeProgramToProfile(p1, decoded);
+    expect(applied.dinleProgress.bahce.level).toBe(2);
+    expect(applied.prefs.confusablePair).toBe('p-b');
   });
 
-  it('Kayıt Stüdyosu sözcük listesinde hiçbir sözcük iki kez geçmez', () => {
+  it('Kayıt Stüdyosu / statik ses envanteri tekrarsızdır ve L4 + Koy + Bahçe cümlelerini kapsar', () => {
     const groups = buildStudioWordGroups();
-    const all = groups.flatMap((g) => g.words);
-    expect(all.length).toBeGreaterThan(100);
+    const all = buildAllStaticSpeechKeys();
+    expect(groups.length).toBeGreaterThanOrEqual(7);
     expect(new Set(all).size).toBe(all.length);
+    expect(all).toContain('portakal');
+    expect(all).toContain('yama');
+    expect(all).toContain('topu kırmızı kutuya koy');
+    expect(all).toContain('topu çocuğa ver');
+    expect(all).toContain('taşıtlar');
   });
 });

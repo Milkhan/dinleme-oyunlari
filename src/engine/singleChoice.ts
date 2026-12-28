@@ -1,6 +1,7 @@
 import {
   BABY_ANIMALS,
   BABY_EVERYDAY,
+  CONFUSABLE_INITIAL_WORDS,
   CONFUSABLE_PAIRS,
   EASY_WORDS,
   GL_GROUPS,
@@ -19,6 +20,7 @@ import type {
   WordItem,
 } from '@/types/game';
 import { pickN, pickOne, shuffle, type Rng } from '@/engine/random';
+import { drawFromBag } from '@/engine/shuffleBag';
 
 export interface SingleChoiceParams {
   gameId: Exclude<GameId, 'kesfet' | 'bellek' | 'dinle' | 'ktgt'>;
@@ -27,6 +29,8 @@ export interface SingleChoiceParams {
   kategoriMode?: KategoriGameMode;
   kategoriFilter?: CategoryKey | 'hepsi';
   rng?: Rng;
+  /** Profil bazlı torba izolasyonu için opsiyonel anahtar */
+  bagScope?: string;
 }
 
 function wordOpt(w: WordItem): GameOption {
@@ -36,6 +40,7 @@ function wordOpt(w: WordItem): GameOption {
 export function generateSingleChoiceRound(params: SingleChoiceParams): SingleChoiceRound {
   const rng = params.rng ?? Math.random;
   const l = Math.max(1, params.level);
+  const scope = params.bagScope ?? 'default';
 
   switch (params.gameId) {
     case 'kalin': {
@@ -118,7 +123,8 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
                 { val: 'orta', label: 'Orta', emoji: '⏺️', pan: 0 },
                 { val: 'sag', label: 'Sağ', emoji: '➡️', pan: 0.9 },
               ];
-      const chosen = pickOne(specs, rng);
+      // Çakışmayan blok torbası: Seviye 3'te sol, orta, sağ mutlaka dengeli gelir
+      const chosen = drawFromBag(`${scope}:yon:l${clamped}`, specs, (s) => s.val, rng);
       return {
         gameId: 'yon',
         level: clamped,
@@ -137,7 +143,7 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         },
         answer: chosen.val,
         options: specs.map((s) => ({ value: s.val, label: s.label, emoji: s.emoji })),
-        tip: 'İki hoparlör veya kulaklık gerektirir; kulak arkası cihazlarda ötme olmamasına dikkat edin.',
+        tip: 'İşitme cihazı kullanan çocuklarda kulaklık cihaza çok yakınsa ötme olabilir; kalıbı kontrol edip dikkatli ilerleyin.',
       };
     }
 
@@ -200,21 +206,69 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         },
         answer: target.word,
         options: pair.map(wordOpt),
-        tip: `${cfg.snrLabel} · Ev alıştırmasıdır, kalibre klinik SNR ölçümü değildir.`,
+        tip: 'Etkinlik sırasında odadaki diğer gürültüleri (TV, konuşma vb.) mümkün olduğunca azaltın.',
       };
     }
 
     case 'ses': {
-      const clamped = Math.min(l, 3);
+      const clamped = Math.min(l, 4);
       const pref = params.confusablePair ?? 'k-t';
       const group =
         pref === 'mix'
-          ? pickOne(CONFUSABLE_PAIRS, rng)
+          ? drawFromBag(`${scope}:ses:group-mix`, CONFUSABLE_PAIRS, (g) => g.key, rng)
           : CONFUSABLE_PAIRS.find((g) => g.key === pref) ?? CONFUSABLE_PAIRS[0];
-      const primaryPair = pickOne(group.pairs, rng);
-      const otherPairs = group.pairs.filter((p) => p !== primaryPair);
-      let chosenWords: WordItem[] = [...primaryPair];
 
+      // Seviye 4: İlk Ses / Harf Bulma (2–3 heceli kelimeler, 2 harf seçeneği)
+      if (clamped === 4) {
+        const l4 = CONFUSABLE_INITIAL_WORDS[group.key] ?? CONFUSABLE_INITIAL_WORDS['p-b'];
+        const chosenWord = drawFromBag(
+          `${scope}:ses:l4:${group.key}`,
+          l4.words,
+          (w) => w.word,
+          rng
+        );
+        const letterOpts: GameOption[] = l4.letters.map((ch) => {
+          const upper = ch.toLocaleUpperCase('tr');
+          return {
+            value: ch,
+            label: `${upper} ${ch}`,
+            letterBadge: upper,
+          };
+        });
+        return {
+          gameId: 'ses',
+          level: 4,
+          erberStage: 'identification',
+          optionCount: 2,
+          condition: 'audio-only',
+          prompt: 'Bu kelime hangi sesle başlıyor?',
+          stimulus: { kind: 'word', text: chosenWord.word },
+          answer: chosenWord.initialSound,
+          options: letterOpts,
+          tip: 'Bu seviye 6 yaşından büyük çocuklarla da çalışılabilir.',
+          pairKey: group.key,
+          taskType: 'initial-sound',
+          stimulusText: chosenWord.word,
+        };
+      }
+
+      // Seviye 1–3: Dengeli torba (her çift ve her iki hedef homojen sırayla gelir)
+      interface PairTarget {
+        pairIdx: number;
+        side: 0 | 1;
+        key: string;
+      }
+      const targets: PairTarget[] = [];
+      group.pairs.forEach((p, idx) => {
+        targets.push({ pairIdx: idx, side: 0, key: `${idx}:${p[0].word}` });
+        targets.push({ pairIdx: idx, side: 1, key: `${idx}:${p[1].word}` });
+      });
+      const drawn = drawFromBag(`${scope}:ses:pair:${group.key}`, targets, (t) => t.key, rng);
+      const primaryPair = group.pairs[drawn.pairIdx];
+      const target = primaryPair[drawn.side];
+      const otherPairs = group.pairs.filter((_, i) => i !== drawn.pairIdx);
+
+      let chosenWords: WordItem[] = [...primaryPair];
       if (clamped === 2) {
         const fallbackPool = otherPairs.length > 0 ? otherPairs.flat() : EASY_WORDS;
         const extra = pickOne(
@@ -239,7 +293,6 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
       }
 
       chosenWords = shuffle(chosenWords, rng);
-      const target = pickOne(primaryPair, rng);
       return {
         gameId: 'ses',
         level: clamped,
@@ -250,14 +303,16 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         stimulus: { kind: 'word', text: target.word },
         answer: target.word,
         options: chosenWords.map(wordOpt),
-        tip: `Çalışılan ses çifti: ${group.label} (${group.featureNote})`,
+        tip: `Çalışılan ses çifti: ${group.label}`,
         pairKey: group.key,
+        taskType: 'word',
+        stimulusText: target.word,
       };
     }
 
     case 'ktg': {
       const clamped = Math.min(l, 3);
-      const mode: KategoriGameMode = params.kategoriMode ?? 'hangi';
+      const mode: KategoriGameMode = params.kategoriMode === 'degil' ? 'degil' : 'hangi';
       const filter = params.kategoriFilter ?? 'hepsi';
       const keys = Object.keys(CATEGORIES) as CategoryKey[];
       const cat: CategoryKey = filter === 'hepsi' ? pickOne(keys, rng) : filter;
@@ -283,49 +338,23 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         };
       }
 
-      if (mode === 'degil') {
-        const n = [3, 4, 5][clamped - 1];
-        const ins = pickN(CATEGORIES[cat].items, n - 1, rng);
-        const outCat = pickOne(others, rng);
-        const outItem = pickOne(CATEGORIES[outCat].items, rng);
-        const opts = shuffle([...ins, outItem], rng);
-        const prompt = `Hangisi ${cat} değil?`;
-        return {
-          gameId: 'ktg',
-          level: clamped,
-          erberStage: 'comprehension',
-          optionCount: n,
-          condition: 'audio-only',
-          prompt,
-          stimulus: { kind: 'word', text: prompt },
-          answer: outItem.name,
-          options: opts.map((o) => ({ value: o.name, label: o.name, emoji: o.emoji, iconKey: o.iconKey })),
-          tip: 'Bu gruba uymayan farklı resmi bulun.',
-        };
-      }
-
-      // 'ayir' -> Hangi grup?
-      const n = [2, 3, 4][clamped - 1];
-      const item = pickOne(CATEGORIES[cat].items, rng);
-      const cats = shuffle([cat, ...pickN(others, n - 1, rng)], rng);
-      const say = `${item.name} hangi grupta?`;
+      const n2 = [3, 4, 5][clamped - 1];
+      const ins = pickN(CATEGORIES[cat].items, n2 - 1, rng);
+      const outCat = pickOne(others, rng);
+      const outItem = pickOne(CATEGORIES[outCat].items, rng);
+      const opts = shuffle([...ins, outItem], rng);
+      const prompt = `Hangisi ${cat} değil?`;
       return {
         gameId: 'ktg',
         level: clamped,
         erberStage: 'comprehension',
-        optionCount: n,
-        condition: 'audio-visual',
-        prompt: say,
-        heroItem: { emoji: item.emoji, iconKey: item.iconKey, label: item.name },
-        stimulus: { kind: 'word', text: say },
-        answer: cat,
-        options: cats.map((k) => ({
-          value: k,
-          label: k,
-          emoji: CATEGORIES[k].emoji,
-          iconKey: CATEGORIES[k].iconKey,
-        })),
-        tip: 'Gösterilen nesnenin hangi kategoriye ait olduğunu seçin.',
+        optionCount: n2,
+        condition: 'audio-only',
+        prompt,
+        stimulus: { kind: 'word', text: prompt },
+        answer: outItem.name,
+        options: opts.map((o) => ({ value: o.name, label: o.name, emoji: o.emoji, iconKey: o.iconKey })),
+        tip: 'Bu gruba uymayan farklı resmi bulun.',
       };
     }
 
@@ -341,10 +370,10 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         optionCount: n,
         condition: 'audio-only',
         prompt: 'Bu ses kimin?',
-        stimulus: { kind: 'word', text: target.onomatopoeia },
+        stimulus: { kind: 'sfx', id: target.id, fallbackText: target.onomatopoeia },
         answer: target.name,
         options: opts.map((a) => ({ value: a.name, label: a.name, emoji: a.emoji, iconKey: a.iconKey })),
-        tip: 'Hayvanın yansıma sesini dinleyin ve birlikte eşleştirin.',
+        tip: 'Gerçek hayvan sesini dinleyin ve birlikte eşleştirin.',
       };
     }
 
@@ -360,10 +389,10 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
         optionCount: n,
         condition: 'audio-only',
         prompt: 'Ne sesi bu?',
-        stimulus: { kind: 'word', text: target.onomatopoeia },
+        stimulus: { kind: 'sfx', id: target.id, fallbackText: target.onomatopoeia },
         answer: target.name,
         options: opts.map((e) => ({ value: e.name, label: e.name, emoji: e.emoji, iconKey: e.iconKey })),
-        tip: 'Yalnızca yansıma sözcüğü okunur (sentetik sinyal yoktur).',
+        tip: 'Gerçek günlük sesi dinleyin ve nesneyi seçin.',
       };
     }
   }

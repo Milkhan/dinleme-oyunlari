@@ -1,10 +1,7 @@
 import { GAME_CATALOG } from '@/data/activities';
-import type { GameId, HomeProgram } from '@/types/game';
+import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
+import type { DinleMode, GameId, HomeProgram } from '@/types/game';
 
-/**
- * Sunucusuz Terapist Ev Programı kodlama/çözme.
- * URL hash (#program=...) üzerinden $0 maliyetle paylaşılır; sunucu gerektirmez.
- */
 function toBase64Url(str: string): string {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
@@ -43,12 +40,25 @@ export function decodeHomeProgram(code: string): HomeProgram {
     createdAt: parsed.createdAt || new Date().toISOString(),
     ageGroup: parsed.ageGroup === '0-3' ? '0-3' : '3-6',
     weeklyMinutesGoal: Math.max(5, Math.min(300, Number(parsed.weeklyMinutesGoal) || 30)),
-    items: validItems.map((it) => ({
-      gameId: it.gameId as GameId,
-      level: Math.max(1, Math.min(GAME_CATALOG[it.gameId as GameId].maxLevel, Number(it.level) || 1)),
-      targetRounds: Math.max(1, Math.min(20, Number(it.targetRounds) || 4)),
-      note: it.note?.slice(0, 80),
-    })),
+    items: validItems.map((it, idx) => {
+      const gid = it.gameId as GameId;
+      let mode = it.mode;
+      let maxL = GAME_CATALOG[gid].maxLevel;
+      if (gid === 'dinle') {
+        const m: DinleMode = it.mode === 'bahce' || it.mode === 'sah' ? 'bahce' : 'koy';
+        mode = m;
+        maxL = DINLE_MAX_LEVEL[m];
+      }
+      return {
+        itemId: it.itemId || `task-${idx + 1}`,
+        gameId: gid,
+        mode,
+        pairKey: it.pairKey,
+        level: Math.max(1, Math.min(maxL, Number(it.level) || 1)),
+        targetRounds: Math.max(1, Math.min(20, Number(it.targetRounds) || 4)),
+        note: it.note?.slice(0, 80),
+      };
+    }),
   };
 }
 

@@ -28,9 +28,8 @@ export type GameId =
   | 'ktgt'
   | 'ktg';
 
-export type MemoryMode = 'hayvan' | 'gunluk' | 'kelime';
-export type DinleMode = 'bul' | 'koy' | 'kat' | 'sah' | 'mix';
-export type KategoriGameMode = 'hangi' | 'degil' | 'ayir';
+export type DinleMode = 'koy' | 'bahce';
+export type KategoriGameMode = 'hangi' | 'degil';
 export type CategoryKey = 'hayvan' | 'yiyecek' | 'taşıt' | 'giyecek';
 
 export interface GameStat {
@@ -40,12 +39,27 @@ export interface GameStat {
   totalSessions: number;
 }
 
+export interface ModeProgress {
+  level: number;
+  starsInLevel: number;
+  totalStars: number;
+}
+
+export interface DinleProgress {
+  koy: ModeProgress;
+  bahce: ModeProgress;
+}
+
 export interface ConfusionRecord {
   pairKey: string;
   target: string;
   chosen: string;
   correct: boolean;
   timestamp: string;
+  /** L1-3 sözcük ayırt etme ile L4 ilk-ses/harf eşleştirmeyi raporda ayırmak için */
+  taskType?: 'word' | 'initial-sound' | 'legacy';
+  stimulusText?: string;
+  level?: number;
 }
 
 export interface Ling6Entry {
@@ -79,11 +93,12 @@ export interface Profile {
   levels: Record<GameId, number>;
   stars: Record<GameId, number>;
   stats: Record<GameId, GameStat>;
+  /** Dinle ve yap: Koy (4 yıldız/seviye) ve Bahçe (5 yıldız/seviye) ayrı ilerleme */
+  dinleProgress: DinleProgress;
   autoLevelUp: boolean;
   /** Oyun bazlı tercihler */
   prefs: {
     confusablePair: string; // 'k-t' | ... | 'mix'
-    memoryMode: MemoryMode;
     dinleMode: DinleMode;
     kategoriGameMode: KategoriGameMode;
     kategoriFilter: CategoryKey | 'hepsi';
@@ -98,9 +113,13 @@ export interface Profile {
 }
 
 export interface HomeProgramItem {
+  itemId?: string;
   gameId: GameId;
   level: number;
   targetRounds: number;
+  /** Görev bazlı ayrım (ör. dinle için 'koy'|'bahce', ses için 'p-b'|'k-t') */
+  mode?: string;
+  pairKey?: string;
   note?: string;
 }
 
@@ -135,12 +154,19 @@ export interface ConfusablePairGroup {
 export interface GameOption {
   value: string;
   label: string;
+  /** L4 ilk-ses harf kartları için büyük/küçük harf gösterimi */
+  letterBadge?: string;
   emoji?: string;
   iconKey?: string;
-  /** Renk körlüğü desteği için opsiyonel ek şekil/renk etiketi */
   colorHex?: string;
   patternHint?: string;
 }
+
+export type RoundStimulus =
+  | { kind: 'word'; text: string }
+  | { kind: 'sfx'; id: string; fallbackText: string }
+  | { kind: 'tone'; freq: number; duration: number; wave: OscillatorType; pan?: number; repeatCount?: number; gapSec?: number }
+  | { kind: 'noise-word'; text: string; noiseGain: number; snrLabel: string };
 
 export interface SingleChoiceRound {
   gameId: GameId;
@@ -149,17 +175,14 @@ export interface SingleChoiceRound {
   optionCount: number;
   condition: StimulusCondition;
   prompt: string;
-  /** Seslendirilmesi veya çalınması gereken uyaran tanımı */
-  stimulus:
-    | { kind: 'word'; text: string }
-    | { kind: 'tone'; freq: number; duration: number; wave: OscillatorType; pan?: number; repeatCount?: number; gapSec?: number }
-    | { kind: 'noise-word'; text: string; noiseGain: number; snrLabel: string };
+  stimulus: RoundStimulus;
   answer: string;
   options: GameOption[];
   tip: string;
-  /** Sık karışan sesler için çift anahtarı */
+  /** Sık karışan sesler için çift anahtarı ve görev türü */
   pairKey?: string;
-  /** Görsel başlık (Hangi grup? gibi) */
+  taskType?: 'word' | 'initial-sound';
+  stimulusText?: string;
   heroItem?: { emoji: string; iconKey?: string; label: string };
 }
 

@@ -2,64 +2,51 @@ import { normalizeSpeechKey } from '@/data/studioWords';
 import { syllabifyTurkish } from '@/engine/syllabify';
 import { getVoiceClip } from '@/audio/voiceStore';
 
-export type SpeechSource = 'recorded' | 'gemini-pack' | 'tts-demo';
+export type SpeechSource = 'recorded' | 'static-pack' | 'sfx' | 'tts-demo';
 
 let staticManifestPromise: Promise<Record<string, string>> | null = null;
-const staticBufferCache = new Map<string, AudioBuffer>();
+let sfxManifestPromise: Promise<Record<string, string>> | null = null;
+const audioBufferCache = new Map<string, AudioBuffer>();
+
+let playbackSession = 0;
+let activeAbort: AbortController | null = null;
+let pendingTtsTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function loadStaticAudioManifest(): Promise<Record<string, string>> {
   if (!staticManifestPromise) {
-    staticManifestPromise = fetch('/audio/tr/manifest.json')
-      .then((res) => (res.ok ? res.json() : { clips: {} }))
+    staticManifestPromise = fetch('/audio/tr-v2/manifest.json')
+      .then((res) => (res.ok ? res.json() : fetch('/audio/tr/manifest.json').then((r2) => (r2.ok ? r2.json() : { clips: {} }))))
       .then((data: { clips?: Record<string, string> }) => data.clips ?? {})
       .catch(() => ({}));
   }
   return staticManifestPromise;
 }
 
-async function fetchStaticBuffer(url: string): Promise<AudioBuffer | null> {
-  const cached = staticBufferCache.get(url);
+async function loadSfxManifest(): Promise<Record<string, string>> {
+  if (!sfxManifestPromise) {
+    sfxManifestPromise = fetch('/audio/sfx/manifest.json')
+      .then((res) => (res.ok ? res.json() : { clips: {} }))
+      .then((data: { clips?: Record<string, string> }) => data.clips ?? {})
+      .catch(() => ({}));
+  }
+  return sfxManifestPromise;
+}
+
+async function fetchAudioBuffer(url: string, signal?: AbortSignal): Promise<AudioBuffer | null> {
+  const cached = audioBufferCache.get(url);
   if (cached) return cached;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     if (!res.ok) return null;
     const arr = await res.arrayBuffer();
+    if (signal?.aborted) return null;
     const ctx = getAudioContext();
     const buf = await ctx.decodeAudioData(arr);
-    staticBufferCache.set(url, buf);
+    audioBufferCache.set(url, buf);
     return buf;
   } catch {
     return null;
   }
-}
-
-async function playStaticPackSequence(keys: string[]): Promise<boolean> {
-  const manifest = await loadStaticAudioManifest();
-  const urls: string[] = [];
-  for (const k of keys) {
-    const u = manifest[k];
-    if (!u) return false;
-    urls.push(u);
-  }
-  const buffers: AudioBuffer[] = [];
-  for (const u of urls) {
-    const b = await fetchStaticBuffer(u);
-    if (!b) return false;
-    buffers.push(b);
-  }
-
-  const ctx = await ensureAudioReady();
-  let offset = ctx.currentTime + 0.03;
-  for (const buf of buffers) {
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(ctx.destination);
-    activeNodes.add(src);
-    src.onended = () => activeNodes.delete(src);
-    src.start(offset);
-    offset += buf.duration + 0.06;
-  }
-  return true;
 }
 
 export interface VoiceSettings {
@@ -110,14 +97,13 @@ export function getAudioContext(): AudioContext {
   if (audioCtx.state === 'suspended') {
     void audioCtx.resume();
   }
-  // iOS Safari 17+ audioSession playback desteği (sessiz anahtar koruması)
   try {
     const nav = navigator as unknown as { audioSession?: { type: string } };
     if (nav.audioSession) {
       nav.audioSession.type = 'playback';
     }
   } catch {
-    // Desteklenmiyorsa yoksay
+    // ignore
   }
   return audioCtx;
 }
@@ -128,13 +114,12 @@ export async function ensureAudioReady(): Promise<AudioContext> {
     try {
       await ctx.resume();
     } catch {
-      // Kullanıcı etkileşimi yoksa sessizce geç
+      // ignore
     }
   }
   return ctx;
 }
 
-// İlk herhangi bir kullanıcı dokunuşunda AudioContext kilidini otomatik aç
 if (typeof window !== 'undefined') {
   const unlockOnGesture = () => {
     try {
@@ -149,7 +134,20 @@ if (typeof window !== 'undefined') {
   window.addEventListener('keydown', unlockOnGesture, { passive: true });
 }
 
+/**
+ * Astra P0 düzeltmesi (2.9):
+ * Sadece aktif düğümleri değil; bekleyen fetch, decode, IndexedDB ve 80 ms TTS zamanlayıcısını da iptal eder.
+ */
 export function stopAllAudio(): void {
+  playbackSession += 1;
+  if (activeAbort) {
+    activeAbort.abort();
+    activeAbort = null;
+  }
+  if (pendingTtsTimer !== null) {
+    clearTimeout(pendingTtsTimer);
+    pendingTtsTimer = null;
+  }
   for (const node of activeNodes) {
     try {
       node.stop();
@@ -167,6 +165,48 @@ export function stopAllAudio(): void {
   }
 }
 
+function beginSession(): { id: number; signal: AbortSignal } {
+  playbackSession += 1;
+  if (activeAbort) activeAbort.abort();
+  const ac = new AbortController();
+  activeAbort = ac;
+  return { id: playbackSession, signal: ac.signal };
+}
+
+function playBuffersSequentially(
+  buffers: AudioBuffer[],
+  sessionId: number,
+  gapSec = 0.04
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (sessionId !== playbackSession || buffers.length === 0) {
+      resolve(false);
+      return;
+    }
+    void ensureAudioReady().then((ctx) => {
+      if (sessionId !== playbackSession) {
+        resolve(false);
+        return;
+      }
+      let offset = ctx.currentTime + 0.02;
+      let lastNode: AudioBufferSourceNode | null = null;
+      for (const buf of buffers) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        activeNodes.add(src);
+        src.onended = () => {
+          activeNodes.delete(src);
+          if (src === lastNode) resolve(sessionId === playbackSession);
+        };
+        src.start(offset);
+        offset += buf.duration + gapSec;
+        lastNode = src;
+      }
+    });
+  });
+}
+
 export function playTone(
   freq: number,
   delaySec: number,
@@ -179,7 +219,6 @@ export function playTone(
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const start = ctx.currentTime + delaySec;
-    // Laptop/telefon hoparlörlerinde 200-360 Hz kalın tonların net duyulması için güvenli kazanç
     const effVol = freq <= 380 ? Math.min(0.45, Math.max(volume, 0.36)) : Math.min(0.36, Math.max(volume, 0.24));
 
     osc.type = wave;
@@ -213,14 +252,12 @@ export function playTone(
   }
 }
 
-/** Şartname 5.1: Doğru cevapta yükselen 4 ton */
 export function playSuccessChime(): void {
   [523, 659, 784, 1047].forEach((f, idx) => {
-    playTone(f, idx * 0.1, 0.25, 0, 0.14, 'sine');
+    playTone(f, idx * 0.1, 0.25, 0, 0.16, 'sine');
   });
 }
 
-/** Şartname 4.1: 2500 Hz alçak geçiren filtreli beyaz gürültü */
 export function playFilteredNoise(gainLevel: number, durationSec: number): void {
   const ctx = getAudioContext();
   const frameCount = ctx.sampleRate * 2;
@@ -255,37 +292,23 @@ export function playFilteredNoise(gainLevel: number, durationSec: number): void 
   src.stop(t + durationSec + 0.1);
 }
 
-/** Şartname 8.4: 0-3 yaş Sesleri keşfet günlük nesne sentetik efektleri */
-export function playEverydayEffect(id: string): void {
-  switch (id) {
-    case 'kapı':
-      playTone(180, 0, 0.09, 0, 0.3, 'triangle');
-      playTone(180, 0.3, 0.09, 0, 0.3, 'triangle');
-      break;
-    case 'araba':
-      playTone(800, 0, 0.15, 0, 0.14, 'square');
-      playTone(800, 0.3, 0.15, 0, 0.14, 'square');
-      break;
-    case 'saat':
-      playTone(1800, 0, 0.04, 0, 0.2, 'square');
-      playTone(1200, 0.5, 0.04, 0, 0.2, 'square');
-      break;
-    case 'su':
-      playTone(1400, 0, 0.12, 0, 0.16, 'sine');
-      playTone(1000, 0.5, 0.15, 0, 0.16, 'sine');
-      break;
-    case 'tren':
-      for (let i = 0; i < 4; i++) playTone(110, i * 0.25, 0.12, 0, 0.22, 'sawtooth');
-      break;
-    case 'davul':
-      playTone(80, 0, 0.25, 0, 0.35, 'sine');
-      playTone(80, 0.5, 0.25, 0, 0.35, 'sine');
-      break;
-    case 'zil':
-      playTone(1046, 0, 0.8, 0, 0.14, 'sine');
-      playTone(784, 0.7, 1.0, 0, 0.14, 'sine');
-      break;
+/** 0–3 yaş gerçek hayvan ve günlük nesne ses efekti oynatıcı */
+export async function playSfx(id: string, fallbackText?: string): Promise<SpeechSource> {
+  const { id: sessionId, signal } = beginSession();
+  const manifest = await loadSfxManifest();
+  if (sessionId !== playbackSession) return 'sfx';
+  const url = manifest[id] ?? manifest[normalizeSpeechKey(id)];
+  if (url) {
+    const buf = await fetchAudioBuffer(url, signal);
+    if (buf && sessionId === playbackSession) {
+      await playBuffersSequentially([buf], sessionId, 0);
+      return 'sfx';
+    }
   }
+  if (fallbackText && sessionId === playbackSession) {
+    return speakText(fallbackText);
+  }
+  return 'sfx';
 }
 
 export function getTurkishVoices(): SpeechSynthesisVoice[] {
@@ -323,12 +346,6 @@ export interface ClipQualityReport {
   warning: string | null;
 }
 
-/**
- * Opus düzeltmesi (Madde 28, 29, 33):
- * - Sürtünmeli ünsüz (/s, ş, f, h/) içeren sözcüklerde agresif sessizlik kırpma kapatılır.
- * - Kırpma yapıldığında her iki uçta 100 ms güvenli pay + 10 ms yumuşak geçiş bırakılır.
- * - Düzey ve gürültü ölçümü yapılır; çok kısık veya kırpılmışsa uyarı döndürülür.
- */
 export async function analyzeAndTrimClip(
   blob: Blob,
   word: string
@@ -369,7 +386,6 @@ export async function analyzeAndTrimClip(
   while (startSample < data.length && Math.abs(data[startSample]) < threshold) startSample++;
   while (endSample > startSample && Math.abs(data[endSample]) < threshold) endSample--;
 
-  // 100 ms güvenli pay
   const padSamples = Math.floor(0.1 * sr);
   startSample = Math.max(0, startSample - padSamples);
   endSample = Math.min(data.length - 1, endSample + padSamples);
@@ -385,95 +401,156 @@ export async function analyzeAndTrimClip(
   };
 }
 
-async function playRecordedWords(words: string[]): Promise<boolean> {
+async function playRecordedKeys(keys: string[], sessionId: number): Promise<boolean> {
   const blobs: Array<{ word: string; blob: Blob }> = [];
-  for (const w of words) {
+  for (const w of keys) {
     const b = await getVoiceClip(w);
-    if (!b) return false;
+    if (!b || sessionId !== playbackSession) return false;
     blobs.push({ word: w, blob: b });
   }
 
-  const ctx = getAudioContext();
+  const ctx = await ensureAudioReady();
+  if (sessionId !== playbackSession) return false;
   let offset = ctx.currentTime + 0.02;
 
-  for (const { word, blob } of blobs) {
-    const { buffer, startSec, endSec } = await analyzeAndTrimClip(blob, word);
-    const dur = Math.max(0.08, endSec - startSec);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
+  return new Promise((resolve) => {
+    let lastNode: AudioBufferSourceNode | null = null;
+    void (async () => {
+      for (const { word, blob } of blobs) {
+        if (sessionId !== playbackSession) {
+          resolve(false);
+          return;
+        }
+        const { buffer, startSec, endSec } = await analyzeAndTrimClip(blob, word);
+        const dur = Math.max(0.08, endSec - startSec);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
 
-    const gain = ctx.createGain();
-    // 10 ms yumuşak geçiş (click-free)
-    gain.gain.setValueAtTime(0, offset);
-    gain.gain.linearRampToValueAtTime(1, offset + 0.01);
-    gain.gain.setValueAtTime(1, offset + Math.max(0.02, dur - 0.01));
-    gain.gain.linearRampToValueAtTime(0, offset + dur);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, offset);
+        gain.gain.linearRampToValueAtTime(1, offset + 0.01);
+        gain.gain.setValueAtTime(1, offset + Math.max(0.02, dur - 0.01));
+        gain.gain.linearRampToValueAtTime(0, offset + dur);
 
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    activeNodes.add(src);
-    src.onended = () => activeNodes.delete(src);
-    src.start(offset, startSec, dur);
-    offset += dur + 0.07; // Şartname 4.5: sözcükler arası 70 ms
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        activeNodes.add(src);
+        src.onended = () => {
+          activeNodes.delete(src);
+          if (src === lastNode) resolve(sessionId === playbackSession);
+        };
+        src.start(offset, startSec, dur);
+        offset += dur + 0.05;
+        lastNode = src;
+      }
+    })();
+  });
+}
+
+async function playStaticKeys(keys: string[], sessionId: number, signal: AbortSignal, gapSec = 0.04): Promise<boolean> {
+  const manifest = await loadStaticAudioManifest();
+  if (sessionId !== playbackSession) return false;
+  const urls: string[] = [];
+  for (const k of keys) {
+    const u = manifest[k];
+    if (!u) return false;
+    urls.push(u);
   }
-
-  return true;
+  const buffers: AudioBuffer[] = [];
+  for (const u of urls) {
+    const b = await fetchAudioBuffer(u, signal);
+    if (!b || sessionId !== playbackSession) return false;
+    buffers.push(b);
+  }
+  return playBuffersSequentially(buffers, sessionId, gapSec);
 }
 
 /**
- * Şartname 4.2: Öncelik sırası:
- * 1. Kayıtlı ses (tüm sözcükler kayıtlıysa; karışık ses kullanılmaz)
- * 2. Tarayıcı TTS (tr-TR, okunuş düzeltme / heceleme / hız)
+ * Yapısal ses planı oynatıcı (Dinle ve yap Koy / Bahçe için):
+ * Ör: ["önce", "topu çocuğa ver", "sonra", "kediyi eve götür"]
+ * Her cümlecik tek parça akıcı MP3 olarak çalınır; aradaki boşluk 0.08 sn'dir.
  */
+export async function playSpeechPlan(
+  plan: string[],
+  fallbackFullText: string,
+  settings: VoiceSettings = loadVoiceSettings()
+): Promise<SpeechSource> {
+  const { id: sessionId, signal } = beginSession();
+  const normPlan = plan.map(normalizeSpeechKey).filter(Boolean);
+
+  if (settings.useRecorded && normPlan.length > 0) {
+    if (await playRecordedKeys(normPlan, sessionId)) return 'recorded';
+  }
+  if (sessionId !== playbackSession) return 'static-pack';
+
+  if (!settings.syllabify && normPlan.length > 0) {
+    if (await playStaticKeys(normPlan, sessionId, signal, 0.08)) return 'static-pack';
+  }
+  if (sessionId !== playbackSession) return 'static-pack';
+
+  return speakTextInternal(fallbackFullText, settings, sessionId, signal);
+}
+
 export async function speakText(
   text: string,
   settings: VoiceSettings = loadVoiceSettings()
 ): Promise<SpeechSource> {
-  if (settings.useRecorded) {
-    const fullKey = normalizeSpeechKey(text);
-    const fullClip = await getVoiceClip(fullKey);
-    if (fullClip) {
-      const ok = await playRecordedWords([fullKey]);
-      if (ok) return 'recorded';
-    }
-    const tokens = fullKey.split(' ').filter(Boolean);
-    if (tokens.length > 1) {
-      const ok = await playRecordedWords(tokens);
-      if (ok) return 'recorded';
-    }
-  }
+  const { id: sessionId, signal } = beginSession();
+  return speakTextInternal(text, settings, sessionId, signal);
+}
 
-  // 2. Katman: Ön-üretilmiş Statik Gemini Türkçe Ses Paketi (public/audio/tr/)
+async function speakTextInternal(
+  text: string,
+  settings: VoiceSettings,
+  sessionId: number,
+  signal: AbortSignal
+): Promise<SpeechSource> {
   const fullKey = normalizeSpeechKey(text);
-  if (!settings.syllabify && !settings.overrides[text]) {
-    if (await playStaticPackSequence([fullKey])) {
-      return 'gemini-pack';
-    }
+  if (settings.useRecorded) {
+    const fullClip = await getVoiceClip(fullKey);
+    if (sessionId !== playbackSession) return 'recorded';
+    if (fullClip && (await playRecordedKeys([fullKey], sessionId))) return 'recorded';
     const tokens = fullKey.split(' ').filter(Boolean);
-    if (tokens.length > 1 && (await playStaticPackSequence(tokens))) {
-      return 'gemini-pack';
-    }
+    if (tokens.length > 1 && (await playRecordedKeys(tokens, sessionId))) return 'recorded';
   }
+  if (sessionId !== playbackSession) return 'static-pack';
+
+  if (!settings.syllabify && !settings.overrides[text]) {
+    if (await playStaticKeys([fullKey], sessionId, signal, 0.04)) return 'static-pack';
+    const tokens = fullKey.split(' ').filter(Boolean);
+    if (tokens.length > 1 && (await playStaticKeys(tokens, sessionId, signal, 0.05))) return 'static-pack';
+  }
+  if (sessionId !== playbackSession) return 'tts-demo';
 
   // 3. Katman Fallback: Tarayıcı Web Speech API
-  try {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const raw = settings.overrides[text] ?? (settings.syllabify ? syllabifyTurkish(text) : text);
-      const u = new SpeechSynthesisUtterance(raw);
-      u.lang = 'tr-TR';
-      u.rate = settings.rate;
-      u.pitch = 1;
-      u.volume = 1;
-      const voices = getTurkishVoices();
-      const chosen = voices.find((v) => v.name === settings.voiceName) ?? voices[0];
-      if (chosen) u.voice = chosen;
-      setTimeout(() => {
-        window.speechSynthesis.speak(u);
-      }, 80);
+  return new Promise((resolve) => {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const raw = settings.overrides[text] ?? (settings.syllabify ? syllabifyTurkish(text) : text);
+        const u = new SpeechSynthesisUtterance(raw);
+        u.lang = 'tr-TR';
+        u.rate = settings.rate;
+        u.pitch = 1;
+        u.volume = 1;
+        const voices = getTurkishVoices();
+        const chosen = voices.find((v) => v.name === settings.voiceName) ?? voices[0];
+        if (chosen) u.voice = chosen;
+        u.onend = () => resolve('tts-demo');
+        u.onerror = () => resolve('tts-demo');
+        pendingTtsTimer = setTimeout(() => {
+          pendingTtsTimer = null;
+          if (sessionId === playbackSession) {
+            window.speechSynthesis.speak(u);
+          } else {
+            resolve('tts-demo');
+          }
+        }, 60);
+      } else {
+        resolve('tts-demo');
+      }
+    } catch {
+      resolve('tts-demo');
     }
-  } catch {
-    // ignore
-  }
-  return 'tts-demo';
+  });
 }

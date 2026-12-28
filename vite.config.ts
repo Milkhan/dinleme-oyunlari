@@ -30,17 +30,17 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,woff2,json}'],
+        globPatterns: ['**/*.{js,css,html,svg,woff2,json}', 'audio/sfx/*.mp3'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         runtimeCaching: [
           {
-            urlPattern: /\/audio\/tr\/.*\.mp3$/,
+            urlPattern: /\/audio\/tr-v2\/.*\.mp3$/,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'turkish-audio-pack-v1',
+              cacheName: 'turkish-audio-pack-v2',
               expiration: {
-                maxEntries: 400,
-                maxAgeSeconds: 60 * 60 * 24 * 90,
+                maxEntries: 500,
+                maxAgeSeconds: 60 * 60 * 24 * 180,
               },
             },
           },

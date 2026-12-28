@@ -1,6 +1,7 @@
 import {
   BABY_ANIMALS,
   BABY_EVERYDAY,
+  CONFUSABLE_INITIAL_WORDS,
   CONFUSABLE_PAIRS,
   EASY_WORDS,
   GL_GROUPS,
@@ -8,7 +9,7 @@ import {
   RG_GROUPS,
   SIM_PAIRS,
 } from '@/data/phonology';
-import { CATEGORIES, COLOR_META, DY_COLOR_TYPES, DY_OBJECTS, SCENES } from '@/data/activities';
+import { CATEGORIES, DY_CONTAINERS, DY_OBJECTS, SCENES } from '@/data/activities';
 
 export interface StudioWordGroup {
   id: string;
@@ -25,8 +26,9 @@ export function normalizeSpeechKey(text: string): string {
 }
 
 /**
- * Şartname 8.7: Kayıt stüdyosu sözcük listesini veri kümelerinden otomatik türetir.
- * Aynı sözcük yalnızca ilk geçtiği grupta yer alır.
+ * Tek doğruluk kaynağı (Single Source of Truth):
+ * Hem Kayıt Stüdyosu listesi hem statik Türkçe ses paketi (public/audio/tr-v2)
+ * bu fonksiyondan türetilir.
  */
 export function buildStudioWordGroups(): StudioWordGroup[] {
   const seen = new Set<string>();
@@ -41,42 +43,34 @@ export function buildStudioWordGroups(): StudioWordGroup[] {
     return out;
   };
 
+  const bahceScene = SCENES.find((s) => s.id === 'bahce');
+  const koyClauses = DY_OBJECTS.flatMap((o) =>
+    DY_CONTAINERS.map((c) => `${o.acc} ${c.dat} koy`)
+  );
+  const ktgQuestions = Object.keys(CATEGORIES).flatMap((cat) => [
+    `hangisi bir ${cat}`,
+    `hangisi ${cat} değil`,
+  ]);
+
   const groups: StudioWordGroup[] = [
     {
-      id: 'yonerge',
-      title: 'Yönerge sözcükleri',
-      words: addUnique([
-        'önce', 'sonra', 'en', 'son', 'bir', 'bul', 'göster', 'seç', 'dokun', 'koy', 'kutuya', 'sepete',
-      ]),
+      id: 'yonerge-baglac',
+      title: 'Yönerge bağlaçları',
+      words: addUnique(['önce', 'sonra', 'en son']),
     },
     {
-      id: 'renkler',
-      title: 'Renkler',
-      words: addUnique(Object.keys(COLOR_META)),
+      id: 'koy-yonergeleri',
+      title: 'Kutuya koy yönergeleri',
+      words: addUnique(koyClauses),
     },
     {
-      id: 'nesneler',
-      title: 'Nesne adları',
-      words: addUnique([
-        ...DY_OBJECTS.map((o) => o.name),
-        ...DY_COLOR_TYPES.map((c) => c.type),
-      ]),
-    },
-    {
-      id: 'nesne-belirtme',
-      title: 'Nesne ekleri (-ı / -i)',
-      words: addUnique([
-        ...DY_OBJECTS.map((o) => o.acc),
-        ...DY_COLOR_TYPES.map((c) => c.acc),
-      ]),
-    },
-    {
-      id: 'nesne-yonelme',
-      title: 'Nesne ekleri (-a / -e)',
-      words: addUnique([
-        ...DY_OBJECTS.map((o) => o.dat),
-        ...DY_COLOR_TYPES.map((c) => c.dat),
-      ]),
+      id: 'bahce-yonergeleri',
+      title: 'Bahçe yönergeleri',
+      words: addUnique(
+        bahceScene
+          ? [...bahceScene.tapActions.map((a) => a.text), ...bahceScene.moveActions.map((a) => a.text)]
+          : []
+      ),
     },
     {
       id: 'kategoriler',
@@ -85,6 +79,7 @@ export function buildStudioWordGroups(): StudioWordGroup[] {
         ...Object.keys(CATEGORIES),
         ...Object.values(CATEGORIES).map((c) => c.plural),
         ...Object.values(CATEGORIES).flatMap((c) => c.items.map((i) => i.name)),
+        ...ktgQuestions,
       ]),
     },
     {
@@ -92,9 +87,7 @@ export function buildStudioWordGroups(): StudioWordGroup[] {
       title: 'Hayvan ve günlük nesne adları',
       words: addUnique([
         ...BABY_ANIMALS.map((a) => a.name),
-        ...BABY_ANIMALS.map((a) => a.onomatopoeia),
         ...BABY_EVERYDAY.map((e) => e.name),
-        ...BABY_EVERYDAY.map((e) => e.onomatopoeia),
       ]),
     },
     {
@@ -109,26 +102,25 @@ export function buildStudioWordGroups(): StudioWordGroup[] {
       ]),
     },
     {
-      id: 'kategori-calisma',
-      title: 'Kategori çalışması',
-      words: addUnique(['hangisi', 'değil', 'hangi', 'grupta']),
-    },
-    {
-      id: 'sahne-yonergeleri',
-      title: 'Sahne yönergeleri',
+      id: 'ses-ciftleri',
+      title: 'Ses çiftleri',
       words: addUnique(
-        SCENES.flatMap((s) => [
-          ...s.tapActions.map((a) => a.text),
-          ...s.moveActions.map((a) => a.text),
-        ])
+        CONFUSABLE_PAIRS.flatMap((g) => g.pairs.flatMap(([a, b]) => [a.word, b.word]))
       ),
     },
     {
-      id: 'ses-ciftleri',
-      title: 'Ses çiftleri',
-      words: addUnique(CONFUSABLE_PAIRS.flatMap((g) => g.pairs.flatMap(([a, b]) => [a.word, b.word]))),
+      id: 'ilk-ses-kelimeleri',
+      title: 'İlk ses bulma kelimeleri (Seviye 4)',
+      words: addUnique(
+        Object.values(CONFUSABLE_INITIAL_WORDS).flatMap((g) => g.words.map((w) => w.word))
+      ),
     },
   ];
 
   return groups.filter((g) => g.words.length > 0);
+}
+
+/** Tüm statik Türkçe ses paketi için tam metin listesi */
+export function buildAllStaticSpeechKeys(): string[] {
+  return buildStudioWordGroups().flatMap((g) => g.words);
 }

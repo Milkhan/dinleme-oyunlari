@@ -3,9 +3,7 @@ import { Check, Ear } from 'lucide-react';
 import { generateMemoryRound, type MemoryItem, type MemoryRound } from '@/engine/memory';
 import { playSuccessChime, speakText, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
 import { GAME_CATALOG } from '@/data/activities';
-import type { MemoryMode } from '@/types/game';
 import {
-  ChipGroup,
   GameShell,
   LevelPicker,
   SpeakerButton,
@@ -17,14 +15,8 @@ import {
 } from '@/components/common';
 import { ItemVisual } from '@/components/ItemVisual';
 
-const MODES: Array<{ value: MemoryMode; label: string }> = [
-  { value: 'hayvan', label: 'Hayvanlar' },
-  { value: 'gunluk', label: 'Günlük' },
-  { value: 'kelime', label: 'Kelimeler' },
-];
-
-const READ_GAP_MS = 1500;
-const LEAD_MS = 600;
+const READ_GAP_MS = 1350;
+const LEAD_MS = 550;
 
 type Phase = 'listening' | 'answer' | 'solved';
 
@@ -71,7 +63,7 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
 
   const newRound = useCallback(() => {
     const p = profileRef.current;
-    const r = generateMemoryRound(p.levels.bellek ?? 1, p.prefs.memoryMode);
+    const r = generateMemoryRound(p.levels.bellek ?? 1);
     hadMistake.current = false;
     repeatCount.current = 0;
     setRound(r);
@@ -101,11 +93,10 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
           hadMistakeThisRound: hadMistake.current,
           repeatCount: repeatCount.current,
         });
-        if (leveled) showToast(`Harika! Artık ${Math.min(4, round.level + 1)} öğelik dizi`);
+        if (leveled) showToast(`Harika! Artık ${Math.min(3, round.level + 1)} öğelik dizi`);
         timers.schedule(newRound, leveled ? 2400 : 1800);
       }
     } else {
-      // Yanlışta sıfırla ve diziyi yeniden oku
       hadMistake.current = true;
       setWrong((w) => ({ id: item.id, n: (w?.n ?? 0) + 1 }));
       setPhase('listening');
@@ -124,12 +115,8 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
     props.onUpdateProfile((p) => ({ ...p, levels: { ...p.levels, bellek: lvl } }));
     setConfigVersion((v) => v + 1);
   };
-  const changeMode = (m: MemoryMode) => {
-    props.onUpdateProfile((p) => ({ ...p, prefs: { ...p.prefs, memoryMode: m } }));
-    setConfigVersion((v) => v + 1);
-  };
 
-  const level = profile.levels.bellek ?? 1;
+  const level = Math.min(meta.maxLevel, profile.levels.bellek ?? 1);
   const listening = phase === 'listening';
 
   return (
@@ -143,10 +130,7 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
       erberStages={meta.erberStages}
       toast={toast}
       adultPanel={
-        <>
-          <LevelPicker level={level} max={meta.maxLevel} onChange={changeLevel} note="Dizi uzunluğu = seviye" />
-          <ChipGroup label="Mod" value={profile.prefs.memoryMode} options={MODES} onChange={changeMode} />
-        </>
+        <LevelPicker level={level} max={meta.maxLevel} onChange={changeLevel} note="Dizi uzunluğu = seviye (1–3)" />
       }
     >
       {round ? (

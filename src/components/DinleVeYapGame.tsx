@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Hand } from 'lucide-react';
-import { generateDinleRound, type DinleRound, type DinleTrayItem } from '@/engine/dinleVeYap';
-import { playSuccessChime, speakText, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
+import {
+  DINLE_MAX_LEVEL,
+  DINLE_STARS_PER_LEVEL,
+  generateDinleRound,
+  type DinleRound,
+  type DinleTrayItem,
+} from '@/engine/dinleVeYap';
+import { playSpeechPlan, playSuccessChime, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
 import { GAME_CATALOG, type DyContainer } from '@/data/activities';
 import type { DinleMode } from '@/types/game';
 import {
@@ -17,17 +23,12 @@ import {
   useToast,
   type GameBridge,
 } from '@/components/common';
-import { ItemVisual, SceneView, shapeFromId, type SceneObjectState } from '@/components/ItemVisual';
+import { ItemVisual, SceneView, type SceneObjectState } from '@/components/ItemVisual';
 
 const MODES: Array<{ value: DinleMode; label: string; hint: string }> = [
-  { value: 'bul', label: 'Bul / göster', hint: '5 seviye; seviye 2 ve 4 renkli nesneler' },
-  { value: 'koy', label: 'Kutuya koy', hint: 'Kırmızı / mavi kutu, en çok seviye 4' },
-  { value: 'kat', label: 'Kategori', hint: 'Her hedef kategoriden tam 1 resim, en çok seviye 4' },
-  { value: 'sah', label: 'Bahçe & Çiftlik', hint: 'Dokun / taşı sahne yönergeleri' },
-  { value: 'mix', label: 'Karışık', hint: 'Her turda farklı görev' },
+  { value: 'koy', label: 'Kutuya koy', hint: 'Kırmızı / mavi kutu · 4 seviye' },
+  { value: 'bahce', label: 'Bahçe', hint: '2 seviye · Seviye geçişi 5 yıldız' },
 ];
-
-const MODE_MAX: Record<DinleMode, number> = { bul: 5, koy: 4, kat: 4, sah: 5, mix: 5 };
 
 type Flash = { id: string; kind: 'ok' | 'bad'; n: number } | null;
 
@@ -44,7 +45,6 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
 
   const [round, setRound] = useState<DinleRound | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
-  const [done, setDone] = useState<Set<string>>(new Set());
   const [placed, setPlaced] = useState<Record<string, DyContainer['id']>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -52,6 +52,7 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
   const [flash, setFlash] = useState<Flash>(null);
   const [solved, setSolved] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [answerable, setAnswerable] = useState(false);
   const [showText, setShowText] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
 
@@ -63,9 +64,13 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     (r: DinleRound) => {
       timers.clearAll();
       stopAllAudio();
-      void speakText(r.text, voiceRef.current);
+      setAnswerable(true);
       setPlaying(true);
-      timers.schedule(() => setPlaying(false), estimateSpeechMs(r.text, voiceRef.current.rate));
+      void playSpeechPlan(r.speechPlan, r.text, voiceRef.current).then(() => {
+        setPlaying(false);
+      });
+      // Güvenlik zaman aşımı (fallback)
+      timers.schedule(() => setPlaying(false), estimateSpeechMs(r.text, voiceRef.current.rate) + 1200);
     },
     [timers]
   );
@@ -74,12 +79,13 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     timers.clearAll();
     stopAllAudio();
     const p = profileRef.current;
-    const r = generateDinleRound(p.levels.dinle ?? 1, p.prefs.dinleMode);
+    const mode: DinleMode = p.prefs.dinleMode === 'bahce' ? 'bahce' : 'koy';
+    const curLvl = p.dinleProgress?.[mode]?.level ?? 1;
+    const r = generateDinleRound(curLvl, mode);
     hadMistake.current = false;
     repeatCount.current = 0;
     setRound(r);
     setStepIdx(0);
-    setDone(new Set());
     setPlaced({});
     setSelected(null);
     setHidden(new Set());
@@ -87,7 +93,8 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     setFlash(null);
     setSolved(false);
     setPlaying(false);
-    timers.schedule(() => speak(r), 700);
+    setAnswerable(false);
+    timers.schedule(() => speak(r), 550);
   }, [speak, timers]);
 
   useEffect(() => {
@@ -118,57 +125,36 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
       stopAllAudio();
       setPlaying(false);
       playSuccessChime();
-      const leveled = props.onRecord('dinle', {
+      const outcome = {
         hadMistakeThisRound: hadMistake.current,
         repeatCount: repeatCount.current,
-      });
+      };
+      const leveled = props.onRecordDinle
+        ? props.onRecordDinle(round.mode, outcome)
+        : props.onRecord('dinle', outcome);
       if (leveled) showToast('Harika! Yeni seviye açıldı');
-      timers.schedule(newRound, leveled ? 2600 : 2000);
+      timers.schedule(newRound, leveled ? 2400 : 1800);
     }
   };
 
-  /* ----------------------------- Tepsi görevleri ----------------------------- */
-
   const onTrayTap = (item: DinleTrayItem) => {
-    if (!round || solved) return;
+    if (!round || solved || !answerable || round.mode !== 'koy') return;
     const step = round.steps[stepIdx];
-    if (!step) return;
-
-    if (round.mode === 'bul') {
-      if (item.id === step.targetItemId) {
-        good(item.id);
-        setDone((s) => new Set(s).add(item.id));
-        advance();
-      } else bad(item.id);
+    if (!step || placed[item.id]) return;
+    if (selected === item.id) {
+      setSelected(null);
       return;
     }
-
-    if (round.mode === 'kat') {
-      if (!done.has(item.id) && item.category === step.targetCategory) {
-        good(item.id);
-        setDone((s) => new Set(s).add(item.id));
-        advance();
-      } else bad(item.id);
-      return;
-    }
-
-    if (round.mode === 'koy') {
-      if (placed[item.id]) return;
-      if (selected === item.id) {
-        setSelected(null);
-        return;
-      }
-      if (item.id === step.targetItemId) {
-        setSelected(item.id);
-      } else {
-        setSelected(null);
-        bad(item.id);
-      }
+    if (item.id === step.targetItemId) {
+      setSelected(item.id);
+    } else {
+      setSelected(null);
+      bad(item.id);
     }
   };
 
   const onContainerTap = (c: DyContainer) => {
-    if (!round || solved || round.mode !== 'koy') return;
+    if (!round || solved || !answerable || round.mode !== 'koy') return;
     const step = round.steps[stepIdx];
     if (!step) return;
     if (!selected) {
@@ -185,10 +171,8 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     }
   };
 
-  /* ----------------------------- Sahne görevleri ----------------------------- */
-
   const onSceneTap = (id: string) => {
-    if (!round || solved || !round.scene || !round.sceneActions) return;
+    if (!round || solved || !answerable || !round.scene || !round.sceneActions) return;
     const action = round.sceneActions[stepIdx];
     if (!action) return;
 
@@ -203,7 +187,6 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
       return;
     }
 
-    // Taşıma: önce kaynağa, sonra hedefe dokunulur
     if (!selected) {
       if (id === action.sourceId) setSelected(id);
       else bad(id);
@@ -232,28 +215,40 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
     }
   };
 
-  /* ----------------------------- Yetişkin ayarları ----------------------------- */
+  const mode: DinleMode = profile.prefs.dinleMode === 'bahce' ? 'bahce' : 'koy';
+  const modeProg = profile.dinleProgress?.[mode] ?? { level: 1, starsInLevel: 0, totalStars: 0 };
+  const maxLvl = DINLE_MAX_LEVEL[mode];
+  const perCup = DINLE_STARS_PER_LEVEL[mode];
 
-  const mode = profile.prefs.dinleMode;
-  const level = profile.levels.dinle ?? 1;
   const changeLevel = (lvl: number) => {
-    props.onUpdateProfile((p) => ({ ...p, levels: { ...p.levels, dinle: lvl } }));
-    setConfigVersion((v) => v + 1);
-  };
-  const changeMode = (m: DinleMode) => {
-    props.onUpdateProfile((p) => ({ ...p, prefs: { ...p.prefs, dinleMode: m } }));
+    props.onUpdateProfile((p) => ({
+      ...p,
+      levels: { ...p.levels, dinle: lvl },
+      dinleProgress: {
+        ...p.dinleProgress,
+        [mode]: { ...p.dinleProgress[mode], level: lvl, starsInLevel: 0 },
+      },
+    }));
     setConfigVersion((v) => v + 1);
   };
 
-  const effectiveLevel = round?.level ?? level;
+  const changeMode = (m: DinleMode) => {
+    props.onUpdateProfile((p) => ({
+      ...p,
+      prefs: { ...p.prefs, dinleMode: m },
+      levels: { ...p.levels, dinle: p.dinleProgress[m].level },
+    }));
+    setConfigVersion((v) => v + 1);
+  };
 
   return (
     <GameShell
       title={meta.title}
       onBack={props.onBack}
-      stars={profile.stars.dinle ?? 0}
-      level={effectiveLevel}
-      maxLevel={meta.maxLevel}
+      stars={modeProg.totalStars}
+      starsPerCup={perCup}
+      level={round?.level ?? modeProg.level}
+      maxLevel={maxLvl}
       tip={meta.therapistTip}
       erberStages={meta.erberStages}
       toast={toast}
@@ -261,10 +256,14 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
         <>
           <ChipGroup label="Görev" value={mode} options={MODES} onChange={changeMode} />
           <LevelPicker
-            level={level}
-            max={meta.maxLevel}
+            level={modeProg.level}
+            max={maxLvl}
             onChange={changeLevel}
-            note={MODE_MAX[mode] < 5 ? `Bu görev en çok seviye ${MODE_MAX[mode]} ile oynanır.` : undefined}
+            note={
+              mode === 'bahce'
+                ? 'Bahçe: Seviye 1 tek yönerge, Seviye 2 iki yönerge. Geçiş için 5 yıldız gerekir.'
+                : 'Kutuya koy: 4 seviye.'
+            }
           />
         </>
       }
@@ -304,7 +303,7 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
             ))}
           </ol>
 
-          {round.mode === 'sah' && round.scene ? (
+          {round.mode === 'bahce' && round.scene ? (
             <>
               <SceneView
                 scene={round.scene}
@@ -323,114 +322,65 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
             </>
           ) : (
             <>
-              {round.mode === 'koy' && round.containers ? (
-                <div className="boxes" role="group" aria-label="Kutular">
-                  {round.containers.map((c) => {
-                    const inside = round.tray.filter((t) => placed[t.id] === c.id);
-                    const isFlash = flash?.id === c.id;
-                    return (
-                      <button
-                        key={`${c.id}-${isFlash ? flash!.n : 0}`}
-                        type="button"
-                        className={cx(
-                          'box',
-                          `box--${c.id}`,
-                          selected && 'is-target',
-                          isFlash && flash!.kind === 'ok' && 'is-ok',
-                          isFlash && flash!.kind === 'bad' && 'is-bad'
-                        )}
-                        onClick={() => onContainerTap(c)}
-                        disabled={solved}
-                        aria-label={capitalizeTr(c.name)}
-                      >
-                        <BoxSvg color={c.colorHex} striped={c.id === 'mavi-kutu'} />
-                        <span className="box__label">{capitalizeTr(c.name)}</span>
-                        <span className="box__inside" aria-label={`İçinde: ${inside.map((t) => t.label).join(', ') || 'boş'}`}>
-                          {inside.map((t) => (
-                            <span key={t.id} className="box__item">
-                              {t.emoji}
-                            </span>
-                          ))}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              <div className={cx('options', `options--n${round.tray.length}`)} role="group" aria-label="Resimler">
+              <div className={cx('options', `options--n${round.tray.length}`)} role="group" aria-label="Nesneler">
                 {round.tray.map((item) => {
-                  const isDone = done.has(item.id);
                   const isPlaced = Boolean(placed[item.id]);
-                  const isFlash = flash?.id === item.id;
-                  const shape = item.colorName ? shapeFromId(item.id) : undefined;
+                  const isSel = selected === item.id;
+                  const isBad = flash?.id === item.id && flash.kind === 'bad';
                   return (
                     <button
-                      key={`${item.id}-${isFlash ? flash!.n : 0}`}
+                      key={`${item.id}-${isBad ? flash!.n : 0}`}
                       type="button"
-                      className={cx(
-                        'option',
-                        isDone && 'is-correct',
-                        isPlaced && 'is-vanished',
-                        selected === item.id && 'is-lifted',
-                        isFlash && flash!.kind === 'bad' && 'is-wrong'
-                      )}
+                      className={cx('option', isPlaced && 'is-correct is-dimmed', isSel && 'is-selected', isBad && 'is-wrong')}
                       onClick={() => onTrayTap(item)}
-                      disabled={solved || isPlaced || isDone}
-                      aria-pressed={selected === item.id}
+                      disabled={solved || isPlaced}
                       aria-label={capitalizeTr(item.label)}
                     >
-                      <ItemVisual
-                        emoji={item.emoji}
-                        label={item.label}
-                        shape={shape}
-                        colorName={item.colorName}
-                        size="lg"
-                        framed={false}
-                      />
-                      {!item.colorName ? <span className="option__label">{capitalizeTr(item.label)}</span> : null}
-                      {isDone ? (
-                        <span className="option__badge" aria-hidden>
-                          <Check size={22} strokeWidth={3} />
-                        </span>
-                      ) : null}
+                      <ItemVisual emoji={item.emoji} label={item.label} size="lg" framed={false} />
+                      <span className="option__label">{capitalizeTr(item.label)}</span>
                     </button>
                   );
                 })}
               </div>
-              {round.mode === 'koy' && selected ? (
-                <p className="hint-line">
-                  <Hand size={18} aria-hidden /> Şimdi doğru kutuya dokun.
-                </p>
+
+              {round.containers ? (
+                <>
+                  {selected ? (
+                    <p className="hint-line">
+                      <Hand size={18} aria-hidden /> Şimdi hangi kutuya koyacağına dokun.
+                    </p>
+                  ) : null}
+                  <div className="options options--n2" role="group" aria-label="Kutular" style={{ marginTop: 12 }}>
+                    {round.containers.map((c) => {
+                      const isBad = flash?.id === c.id && flash.kind === 'bad';
+                      const isOk = flash?.id === c.id && flash.kind === 'ok';
+                      return (
+                        <button
+                          key={`${c.id}-${isBad ? flash!.n : 0}`}
+                          type="button"
+                          className={cx('option', isOk && 'is-correct', isBad && 'is-wrong')}
+                          onClick={() => onContainerTap(c)}
+                          disabled={solved}
+                          aria-label={capitalizeTr(c.name)}
+                        >
+                          <ItemVisual
+                            shape="kare"
+                            colorName={c.id === 'kirmizi-kutu' ? 'kırmızı' : 'mavi'}
+                            label={c.name}
+                            size="lg"
+                            framed={false}
+                          />
+                          <span className="option__label">{capitalizeTr(c.name)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               ) : null}
             </>
           )}
-          <p className="sr-only" aria-live="polite">
-            {solved ? 'Bütün adımlar tamam!' : flash?.kind === 'bad' ? 'Tekrar dene.' : ''}
-          </p>
         </div>
       ) : null}
     </GameShell>
-  );
-}
-
-function BoxSvg({ color, striped }: { color: string; striped: boolean }) {
-  return (
-    <svg className="box__svg" viewBox="0 0 120 80" aria-hidden>
-      <defs>
-        <pattern id={`box-stripe-${striped ? 'b' : 'r'}`} width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="4" height="10" fill="rgba(255,255,255,0.45)" />
-        </pattern>
-      </defs>
-      <path d="M8 26 L60 10 L112 26 L60 42 Z" fill={color} opacity="0.75" stroke="#172B4D" strokeWidth="2.5" strokeLinejoin="round" />
-      <path d="M8 26 V62 L60 78 V42 Z" fill={color} stroke="#172B4D" strokeWidth="2.5" strokeLinejoin="round" />
-      <path d="M112 26 V62 L60 78 V42 Z" fill={color} stroke="#172B4D" strokeWidth="2.5" strokeLinejoin="round" />
-      {striped ? (
-        <>
-          <path d="M8 26 V62 L60 78 V42 Z" fill={`url(#box-stripe-b)`} />
-          <path d="M112 26 V62 L60 78 V42 Z" fill={`url(#box-stripe-b)`} />
-        </>
-      ) : null}
-    </svg>
   );
 }

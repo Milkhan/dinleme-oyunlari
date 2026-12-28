@@ -111,13 +111,15 @@ export function buildSummaryDocDefinition(
     }
   }
 
-  // Ses çifti karışıklık tablosu (yalnız uzman görünümünde)
+  // Ses çifti karışıklık tablosu (yalnız uzman görünümünde; L1-3 sözcük vs L4 ilk-ses ayrı)
   const pairMap = new Map<string, { ok: number; total: number }>();
+  const l4Map = new Map<string, { ok: number; total: number }>();
   for (const rec of profile.confusionLog) {
-    const cur = pairMap.get(rec.pairKey) ?? { ok: 0, total: 0 };
+    const targetMap = rec.taskType === 'initial-sound' ? l4Map : pairMap;
+    const cur = targetMap.get(rec.pairKey) ?? { ok: 0, total: 0 };
     cur.total++;
     if (rec.correct) cur.ok++;
-    pairMap.set(rec.pairKey, cur);
+    targetMap.set(rec.pairKey, cur);
   }
 
   const content: NonNullable<TDocumentDefinitions['content']> = [
@@ -207,6 +209,32 @@ export function buildSummaryDocDefinition(
               { text: 'Toplam Deneme', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
             ],
             ...Array.from(pairMap.entries()).map(([pair, v]) => [
+              pair,
+              { text: String(v.ok), alignment: 'center' as const },
+              { text: String(v.total), alignment: 'center' as const },
+            ]),
+          ],
+        },
+        layout: 'lightHorizontalLines',
+        margin: [0, 4, 0, 14],
+      }
+    );
+  }
+
+  if (audience === 'specialist' && l4Map.size > 0) {
+    content.push(
+      { text: 'İlk Ses / Harf Bulma (Seviye 4 — Ayrı Takip)', style: 'section' },
+      {
+        table: {
+          headerRows: 1,
+          widths: ['*', 90, 90],
+          body: [
+            [
+              { text: 'Ses Çifti', bold: true, fillColor: '#EAF2FA' },
+              { text: 'İlk Deneme Doğru', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
+              { text: 'Toplam Deneme', bold: true, fillColor: '#EAF2FA', alignment: 'center' },
+            ],
+            ...Array.from(l4Map.entries()).map(([pair, v]) => [
               pair,
               { text: String(v.ok), alignment: 'center' as const },
               { text: String(v.total), alignment: 'center' as const },

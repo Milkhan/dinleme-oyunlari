@@ -1,4 +1,4 @@
-const VOWELS = new Set(['a', 'e', 'ı', 'i', 'o', 'ö', 'u', 'ü']);
+const VOWELS = new Set(['a', 'e', 'ı', 'i', 'o', 'ö', 'u', 'ü', 'â', 'î', 'û']);
 
 /**
  * Şartname 4.3: Türkçe heceleme algoritması.

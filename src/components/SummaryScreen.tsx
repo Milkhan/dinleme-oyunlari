@@ -136,10 +136,11 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
   });
   const maxTot = Math.max(1, ...erber.map((e) => e.tot));
 
-  // Ses çifti karışıklık tablosu: çift → (hedef → seçilen) sayıları
+  // Ses çifti karışıklık tablosu: L1-3 sözcük ayırt etme ile L4 ilk-ses/harf ayrı tutulur
   const pairs = useMemo(() => {
     const map = new Map<string, { ok: number; total: number; confusions: Map<string, number> }>();
     for (const rec of profile.confusionLog) {
+      if (rec.taskType === 'initial-sound') continue;
       const cur = map.get(rec.pairKey) ?? { ok: 0, total: 0, confusions: new Map<string, number>() };
       cur.total++;
       if (rec.correct) cur.ok++;

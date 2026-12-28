@@ -173,7 +173,11 @@ export function MethodologyScreen(props: { onBack: () => void }) {
               <p className="author-card__title">
                 {a.title} · {a.university} · {a.city}
               </p>
-              <p>{a.bio}</p>
+              {a.bio.split('\n\n').map((para, idx) => (
+                <p key={idx} style={{ margin: idx > 0 ? '10px 0 0' : undefined }}>
+                  {para}
+                </p>
+              ))}
               <div className="btn-row">
                 {a.email ? (
                   <a className="btn btn--ghost btn--sm" href={`mailto:${a.email}`}>

@@ -3,7 +3,7 @@ import { ArrowLeft, Eye, EyeOff, Star, Trophy, Volume2, X } from 'lucide-react';
 import { TimerRegistry } from '@/engine/timers';
 import { stopAllAudio } from '@/audio/audioEngine';
 import { ERBER_LABELS } from '@/data/activities';
-import type { ErberStage, GameId, Profile } from '@/types/game';
+import type { DinleMode, ErberStage, GameId, Profile } from '@/types/game';
 
 /* ------------------------------------------------------------------ */
 /* Ortak tipler                                                         */
@@ -20,6 +20,7 @@ export interface GameBridge {
   onBack: () => void;
   /** Turu kaydeder; seviye atlandıysa true döner */
   onRecord: (gameId: GameId, outcome: RoundOutcome) => boolean;
+  onRecordDinle?: (mode: DinleMode, outcome: RoundOutcome) => boolean;
   onUpdateProfile: (fn: (p: Profile) => Profile) => void;
 }
 
@@ -180,12 +181,21 @@ export function SpeakerButton(props: {
 /* Yıldız ilerlemesi (4 yıldız = 1 kupa)                                */
 /* ------------------------------------------------------------------ */
 
-export function StarProgress({ stars, compact }: { stars: number; compact?: boolean }) {
-  const inCycle = stars % 4;
-  const cups = Math.floor(stars / 4);
+export function StarProgress({
+  stars,
+  compact,
+  perCup = 4,
+}: {
+  stars: number;
+  compact?: boolean;
+  perCup?: number;
+}) {
+  const inCycle = stars % perCup;
+  const cups = Math.floor(stars / perCup);
+  const slots = Array.from({ length: perCup }, (_, i) => i);
   return (
     <div className={cx('stars', compact && 'stars--compact')} aria-label={`${inCycle} yıldız, ${cups} kupa`}>
-      {[0, 1, 2, 3].map((i) => (
+      {slots.map((i) => (
         <Star
           key={i}
           size={compact ? 16 : 22}
@@ -324,6 +334,7 @@ export function GameShell(props: {
   title: string;
   onBack: () => void;
   stars?: number;
+  starsPerCup?: number;
   level?: number;
   maxLevel?: number;
   headerRight?: ReactNode;
@@ -349,7 +360,9 @@ export function GameShell(props: {
                 <span className="level-badge__max">/{props.maxLevel}</span>
               </span>
             ) : null}
-            {typeof props.stars === 'number' ? <StarProgress stars={props.stars} compact /> : null}
+            {typeof props.stars === 'number' ? (
+              <StarProgress stars={props.stars} compact perCup={props.starsPerCup} />
+            ) : null}
             {props.headerRight}
           </div>
         }

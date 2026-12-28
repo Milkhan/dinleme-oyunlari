@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ListMusic, Square } from 'lucide-react';
 import { BABY_ANIMALS, BABY_EVERYDAY, type BabySoundItem } from '@/data/phonology';
 import { CATEGORIES, GAME_CATALOG } from '@/data/activities';
-import { playEverydayEffect, speakText, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
+import { playSfx, speakText, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
 import type { CategoryKey, Profile } from '@/types/game';
 import { ChipGroup, GameShell, capitalizeTr, cx, useTimerRegistry } from '@/components/common';
 import { ItemVisual } from '@/components/ItemVisual';
@@ -24,15 +24,8 @@ export function KesfetScreen(props: { voice: VoiceSettings; onBack: () => void }
     stopAllAudio();
     nRef.current += 1;
     setActive({ id: `${kind}-${item.id}`, n: nRef.current });
-    if (kind === 'animal') {
-      // Hayvan: yalnız yansıma sözcüğü
-      void speakText(item.onomatopoeia, voiceRef.current);
-    } else {
-      // Günlük nesne: önce sentetik efekt, sonra yansıma sözcüğü
-      playEverydayEffect(item.id);
-      timers.schedule(() => void speakText(item.onomatopoeia, voiceRef.current), item.effectDelayMs ?? 1000);
-    }
-    timers.schedule(() => setActive(null), (kind === 'everyday' ? item.effectDelayMs ?? 1000 : 0) + 1800);
+    void playSfx(item.id, item.onomatopoeia);
+    timers.schedule(() => setActive(null), 2200);
   };
 
   const renderItem = (item: BabySoundItem, kind: 'animal' | 'everyday') => {

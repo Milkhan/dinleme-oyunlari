@@ -276,7 +276,13 @@ export function LandingScreen(props: {
               <p className="lp-author__role">
                 {a.title} · {a.university} · {a.city}
               </p>
-              <p className="lp-author__bio">{a.bio}</p>
+              <div className="lp-author__bio">
+                {a.bio.split('\n\n').map((para, idx) => (
+                  <p key={idx} style={{ margin: idx > 0 ? '10px 0 0' : 0 }}>
+                    {para}
+                  </p>
+                ))}
+              </div>
               <div className="lp-author__links">
                 {a.linkedinUrl ? (
                   <a className="btn btn--ghost btn--sm" href={a.linkedinUrl} target="_blank" rel="noreferrer">

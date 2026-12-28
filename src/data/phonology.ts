@@ -190,7 +190,7 @@ export const CONFUSABLE_PAIRS: ConfusablePairGroup[] = [
     pairs: [
       [w('can', '❤️', 'heart'), w('cam', '🪟', 'window')],
       [w('dana', '🐮', 'cow'), w('dama', '♟️', 'chess')],
-      [w('yan', '↔️', 'side'), w('yam', '🧵', 'patch')],
+      [w('yana', '↔️', 'side'), w('yama', '🧵', 'patch')],
     ],
   },
   {
@@ -230,6 +230,155 @@ export const CONFUSABLE_PAIRS: ConfusablePairGroup[] = [
     ],
   },
 ];
+
+/**
+ * Sık karışan sesler — Seviye 4 (İlk Ses / Harf Bulma):
+ * 2–3 heceli kelimelerle çocuğun kelimenin hangi sesle başladığını bulması.
+ * 6 yaşından büyük çocuklarla da çalışılabilir.
+ */
+export interface InitialSoundWord {
+  word: string;
+  initialSound: string; // 'p' | 'b' | 't' | 'd' | ...
+}
+
+export const CONFUSABLE_INITIAL_WORDS: Record<string, { letters: [string, string]; words: InitialSoundWord[] }> = {
+  'p-b': {
+    letters: ['b', 'p'],
+    // 5+5 eşit hece dengesi (her harfte 3 iki-heceli + 2 üç-heceli)
+    words: [
+      { word: 'bebek', initialSound: 'b' },
+      { word: 'böcek', initialSound: 'b' },
+      { word: 'biber', initialSound: 'b' },
+      { word: 'baklava', initialSound: 'b' },
+      { word: 'bisiklet', initialSound: 'b' },
+      { word: 'patik', initialSound: 'p' },
+      { word: 'peynir', initialSound: 'p' },
+      { word: 'pasta', initialSound: 'p' },
+      { word: 'patates', initialSound: 'p' },
+      { word: 'portakal', initialSound: 'p' },
+    ],
+  },
+  't-d': {
+    letters: ['t', 'd'],
+    words: [
+      { word: 'tavuk', initialSound: 't' },
+      { word: 'tavşan', initialSound: 't' },
+      { word: 'tabak', initialSound: 't' },
+      { word: 'terlik', initialSound: 't' },
+      { word: 'tencere', initialSound: 't' },
+      { word: 'davul', initialSound: 'd' },
+      { word: 'defter', initialSound: 'd' },
+      { word: 'deniz', initialSound: 'd' },
+      { word: 'domates', initialSound: 'd' },
+      { word: 'dondurma', initialSound: 'd' },
+    ],
+  },
+  'k-g': {
+    letters: ['k', 'g'],
+    words: [
+      { word: 'kedi', initialSound: 'k' },
+      { word: 'kalem', initialSound: 'k' },
+      { word: 'kapı', initialSound: 'k' },
+      { word: 'kitap', initialSound: 'k' },
+      { word: 'köpek', initialSound: 'k' },
+      { word: 'gemi', initialSound: 'g' },
+      { word: 'güneş', initialSound: 'g' },
+      { word: 'gözlük', initialSound: 'g' },
+      { word: 'gitar', initialSound: 'g' },
+      { word: 'geyik', initialSound: 'g' },
+    ],
+  },
+  's-z': {
+    letters: ['s', 'z'],
+    words: [
+      { word: 'saat', initialSound: 's' },
+      { word: 'sepet', initialSound: 's' },
+      { word: 'sabun', initialSound: 's' },
+      { word: 'simit', initialSound: 's' },
+      { word: 'sandalye', initialSound: 's' },
+      { word: 'zeytin', initialSound: 'z' },
+      { word: 'zebra', initialSound: 'z' },
+      { word: 'zambak', initialSound: 'z' },
+      { word: 'zincir', initialSound: 'z' },
+      { word: 'zürafa', initialSound: 'z' },
+    ],
+  },
+  'r-l': {
+    letters: ['r', 'l'],
+    words: [
+      { word: 'robot', initialSound: 'r' },
+      { word: 'radyo', initialSound: 'r' },
+      { word: 'roket', initialSound: 'r' },
+      { word: 'resim', initialSound: 'r' },
+      { word: 'rüzgâr', initialSound: 'r' },
+      { word: 'limon', initialSound: 'l' },
+      { word: 'lamba', initialSound: 'l' },
+      { word: 'leylek', initialSound: 'l' },
+      { word: 'lale', initialSound: 'l' },
+      { word: 'lokum', initialSound: 'l' },
+    ],
+  },
+  'n-m': {
+    letters: ['n', 'm'],
+    words: [
+      { word: 'nane', initialSound: 'n' },
+      { word: 'nohut', initialSound: 'n' },
+      { word: 'ninni', initialSound: 'n' },
+      { word: 'nokta', initialSound: 'n' },
+      { word: 'nakış', initialSound: 'n' },
+      { word: 'masa', initialSound: 'm' },
+      { word: 'makas', initialSound: 'm' },
+      { word: 'maymun', initialSound: 'm' },
+      { word: 'mektup', initialSound: 'm' },
+      { word: 'mantar', initialSound: 'm' },
+    ],
+  },
+  'k-t': {
+    letters: ['k', 't'],
+    words: [
+      { word: 'karpuz', initialSound: 'k' },
+      { word: 'kaşık', initialSound: 'k' },
+      { word: 'kazak', initialSound: 'k' },
+      { word: 'koyun', initialSound: 'k' },
+      { word: 'kurbağa', initialSound: 'k' },
+      { word: 'tarak', initialSound: 't' },
+      { word: 'tilki', initialSound: 't' },
+      { word: 'tepsi', initialSound: 't' },
+      { word: 'telefon', initialSound: 't' },
+      { word: 'turuncu', initialSound: 't' },
+    ],
+  },
+  'ç-ş': {
+    letters: ['ç', 'ş'],
+    words: [
+      { word: 'çiçek', initialSound: 'ç' },
+      { word: 'çilek', initialSound: 'ç' },
+      { word: 'çorap', initialSound: 'ç' },
+      { word: 'çanta', initialSound: 'ç' },
+      { word: 'çatal', initialSound: 'ç' },
+      { word: 'şapka', initialSound: 'ş' },
+      { word: 'şeker', initialSound: 'ş' },
+      { word: 'şişe', initialSound: 'ş' },
+      { word: 'şemsiye', initialSound: 'ş' },
+      { word: 'şeftali', initialSound: 'ş' },
+    ],
+  },
+  's-ş': {
+    letters: ['s', 'ş'],
+    words: [
+      { word: 'sarı', initialSound: 's' },
+      { word: 'soğan', initialSound: 's' },
+      { word: 'sincap', initialSound: 's' },
+      { word: 'salata', initialSound: 's' },
+      { word: 'süpürge', initialSound: 's' },
+      { word: 'şapka', initialSound: 'ş' },
+      { word: 'şeker', initialSound: 'ş' },
+      { word: 'şişe', initialSound: 'ş' },
+      { word: 'şemsiye', initialSound: 'ş' },
+      { word: 'şeftali', initialSound: 'ş' },
+    ],
+  },
+};
 
 /** 8.4 0–3 Yaş Hayvanlar ve Günlük Nesneler */
 export interface BabySoundItem {
