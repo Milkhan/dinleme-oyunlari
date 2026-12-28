@@ -30,7 +30,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,woff2,json}', 'audio/sfx/*.mp3'],
+        globPatterns: ['**/*.{js,css,html,svg,woff2,json}', 'audio/sfx/*.mp3', 'audio/tr-v2/*.mp3'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         runtimeCaching: [
           {

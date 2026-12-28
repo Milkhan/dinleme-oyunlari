@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { BookOpen, ClipboardCheck, FileText, Mic, QrCode, SlidersHorizontal } from 'lucide-react';
 import { ERBER_LABELS, GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
-import type { ErberStage, GameId, Profile } from '@/types/game';
+import { DINLE_MAX_LEVEL, DINLE_STARS_PER_LEVEL } from '@/engine/dinleVeYap';
+import type { DinleMode, ErberStage, GameId, HomeProgramItem, Profile } from '@/types/game';
 import { loadProgramProgress, type ProgramProgress } from '@/state/programProgress';
 import { routePath } from '@/router';
 import { ErberTags, StarProgress, cx } from '@/components/common';
@@ -31,7 +32,7 @@ const TOOLS: Array<{ id: MenuTool; label: string; title: string; href?: string; 
 
 export function HomeMenu(props: {
   profile: Profile;
-  onPlay: (id: GameId) => void;
+  onPlay: (id: GameId, item?: HomeProgramItem) => void;
   onTool: (tool: MenuTool) => void;
   onSwitchProfile: () => void;
   onBackToLanding: () => void;
@@ -92,25 +93,39 @@ export function HomeMenu(props: {
               </button>
             </div>
             <ul className="program-card__items">
-              {program.items.map((it) => {
+              {program.items.map((it, idx) => {
                 const meta = GAME_CATALOG[it.gameId];
-                const done = progress[it.gameId] ?? 0;
+                const taskKey = it.itemId ?? it.gameId;
+                const done = progress[taskKey] ?? progress[it.gameId] ?? 0;
                 const pct = Math.min(100, Math.round((done / it.targetRounds) * 100));
                 const finished = meta.scored && done >= it.targetRounds;
                 const playable = meta.ageGroups.includes(profile.ageGroup);
+                const modeLabel =
+                  it.gameId === 'dinle' && it.mode
+                    ? it.mode === 'bahce'
+                      ? 'Bahçe'
+                      : 'Koy'
+                    : it.gameId === 'ses' && it.pairKey
+                      ? it.pairKey === 'mix'
+                        ? 'Karışık'
+                        : it.pairKey.toUpperCase()
+                      : null;
                 return (
-                  <li key={it.gameId}>
+                  <li key={it.itemId ?? `${it.gameId}-${idx}`}>
                     <button
                       type="button"
                       className={cx('program-item', finished && 'is-done')}
-                      onClick={() => props.onPlay(it.gameId)}
+                      onClick={() => props.onPlay(it.gameId, it)}
                       disabled={!playable}
                     >
                       <span className="program-item__emoji" aria-hidden>
                         {meta.emoji}
                       </span>
                       <span className="program-item__body">
-                        <span className="program-item__title">{meta.title}</span>
+                        <span className="program-item__title">
+                          {meta.title}
+                          {modeLabel ? ` · ${modeLabel}` : ''}
+                        </span>
                         <span className="program-item__meta">
                           {meta.maxLevel > 1 ? `Seviye ${it.level} · ` : ''}
                           {meta.scored ? `${Math.min(done, it.targetRounds)}/${it.targetRounds} tur` : 'serbest keşif'}
@@ -153,6 +168,11 @@ export function HomeMenu(props: {
           <ul className="activity-grid">
             {visible.map((id) => {
               const meta = GAME_CATALOG[id];
+              const dinleMode: DinleMode = profile.prefs.dinleMode;
+              const curLevel = id === 'dinle' ? profile.dinleProgress[dinleMode].level : profile.levels[id];
+              const maxLevel = id === 'dinle' ? DINLE_MAX_LEVEL[dinleMode] : meta.maxLevel;
+              const stars = id === 'dinle' ? profile.dinleProgress[dinleMode].totalStars : (profile.stars[id] ?? 0);
+              const perCup = id === 'dinle' ? DINLE_STARS_PER_LEVEL[dinleMode] : 4;
               return (
                 <li key={id}>
                   <button type="button" className="activity-card" onClick={() => props.onPlay(id)}>
@@ -168,10 +188,10 @@ export function HomeMenu(props: {
                       {meta.scored ? (
                         <>
                           <span className="level-badge level-badge--sm">
-                            Sv. {profile.levels[id]}
-                            <span className="level-badge__max">/{meta.maxLevel}</span>
+                            Sv. {curLevel}
+                            <span className="level-badge__max">/{maxLevel}</span>
                           </span>
-                          <StarProgress stars={profile.stars[id] ?? 0} compact />
+                          <StarProgress stars={stars} perCup={perCup} compact />
                         </>
                       ) : (
                         <span className="pill">Keşif · puansız</span>

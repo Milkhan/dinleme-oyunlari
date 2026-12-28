@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, ClipboardPaste, Copy, Link2, QrCode, Trash2 } from 'lucide-react';
 import { GAME_CATALOG, MENU_ORDER_0_3, MENU_ORDER_3_6 } from '@/data/activities';
+import { CONFUSABLE_PAIRS } from '@/data/phonology';
+import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
 import { buildHomeProgramShareUrl, decodeHomeProgram } from '@/engine/homeProgram';
-import type { AgeGroup, GameId, HomeProgram, HomeProgramItem, Profile } from '@/types/game';
+import type { AgeGroup, DinleMode, GameId, HomeProgram, HomeProgramItem, Profile } from '@/types/game';
 import { ChipGroup, Modal, cx } from '@/components/common';
 
 type Tab = 'olustur' | 'yukle';
@@ -12,6 +14,8 @@ interface Draft {
   enabled: boolean;
   level: number;
   targetRounds: number;
+  mode?: DinleMode;
+  pairKey?: string;
   note: string;
 }
 
@@ -19,7 +23,26 @@ function defaultDrafts(ageGroup: AgeGroup, profile: Profile): Record<GameId, Dra
   const ids = ageGroup === '0-3' ? MENU_ORDER_0_3 : MENU_ORDER_3_6;
   const out = {} as Record<GameId, Draft>;
   for (const id of ids) {
-    out[id] = { enabled: false, level: profile.levels[id] ?? 1, targetRounds: 4, note: '' };
+    if (id === 'dinle') {
+      const m = profile.prefs.dinleMode;
+      out[id] = {
+        enabled: false,
+        level: profile.dinleProgress[m].level,
+        targetRounds: 4,
+        mode: m,
+        note: '',
+      };
+    } else if (id === 'ses') {
+      out[id] = {
+        enabled: false,
+        level: profile.levels[id] ?? 1,
+        targetRounds: 4,
+        pairKey: profile.prefs.confusablePair,
+        note: '',
+      };
+    } else {
+      out[id] = { enabled: false, level: profile.levels[id] ?? 1, targetRounds: 4, note: '' };
+    }
   }
   return out;
 }
@@ -40,6 +63,7 @@ export function HomeProgramModal(props: {
   const [minutes, setMinutes] = useState(30);
   const [drafts, setDrafts] = useState<Record<GameId, Draft>>(() => defaultDrafts(profile.ageGroup, profile));
   const [qr, setQr] = useState<string>('');
+  const [qrError, setQrError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -52,10 +76,13 @@ export function HomeProgramModal(props: {
     () =>
       (Object.keys(drafts) as GameId[])
         .filter((id) => drafts[id].enabled)
-        .map((id) => ({
+        .map((id, idx) => ({
+          itemId: `task-${idx + 1}`,
           gameId: id,
           level: drafts[id].level,
           targetRounds: drafts[id].targetRounds,
+          mode: id === 'dinle' ? drafts[id].mode : undefined,
+          pairKey: id === 'ses' ? drafts[id].pairKey : undefined,
           note: drafts[id].note.trim() || undefined,
         })),
     [drafts]
@@ -86,8 +113,10 @@ export function HomeProgramModal(props: {
     let alive = true;
     if (!shareUrl) {
       setQr('');
+      setQrError(null);
       return;
     }
+    setQrError(null);
     QRCode.toDataURL(shareUrl, {
       width: 260,
       margin: 1,
@@ -95,10 +124,16 @@ export function HomeProgramModal(props: {
       color: { dark: '#172B4D', light: '#FFFFFF' },
     })
       .then((url) => {
-        if (alive) setQr(url);
+        if (alive) {
+          setQr(url);
+          setQrError(null);
+        }
       })
       .catch(() => {
-        if (alive) setQr('');
+        if (alive) {
+          setQr('');
+          setQrError('Program QR kodu için çok uzun; aşağıdaki paylaşım linkini kopyalayın.');
+        }
       });
     return () => {
       alive = false;
@@ -201,11 +236,48 @@ export function HomeProgramModal(props: {
                     </label>
                     {d.enabled ? (
                       <div className="hp-item__controls">
-                        {meta.maxLevel > 1 ? (
+                        {id === 'dinle' ? (
+                          <label className="field field--inline">
+                            <span className="field__label">Mod</span>
+                            <select
+                              className="input input--sm"
+                              value={d.mode ?? 'koy'}
+                              onChange={(e) => {
+                                const nextMode = e.target.value as DinleMode;
+                                const nextMax = DINLE_MAX_LEVEL[nextMode];
+                                patch(id, { mode: nextMode, level: Math.min(d.level, nextMax) });
+                              }}
+                            >
+                              <option value="koy">Koy</option>
+                              <option value="bahce">Bahçe</option>
+                            </select>
+                          </label>
+                        ) : null}
+                        {id === 'ses' ? (
+                          <label className="field field--inline">
+                            <span className="field__label">Ses çifti</span>
+                            <select
+                              className="input input--sm"
+                              value={d.pairKey ?? 'k-t'}
+                              onChange={(e) => patch(id, { pairKey: e.target.value })}
+                            >
+                              {CONFUSABLE_PAIRS.map((g) => (
+                                <option key={g.key} value={g.key}>
+                                  {g.label}
+                                </option>
+                              ))}
+                              <option value="mix">Karışık</option>
+                            </select>
+                          </label>
+                        ) : null}
+                        {(id === 'dinle' ? DINLE_MAX_LEVEL[d.mode ?? 'koy'] : meta.maxLevel) > 1 ? (
                           <label className="field field--inline">
                             <span className="field__label">Seviye</span>
                             <select className="input input--sm" value={d.level} onChange={(e) => patch(id, { level: Number(e.target.value) })}>
-                              {Array.from({ length: meta.maxLevel }, (_, i) => i + 1).map((l) => (
+                              {Array.from(
+                                { length: id === 'dinle' ? DINLE_MAX_LEVEL[d.mode ?? 'koy'] : meta.maxLevel },
+                                (_, i) => i + 1
+                              ).map((l) => (
                                 <option key={l} value={l}>
                                   {l}
                                 </option>
@@ -243,7 +315,7 @@ export function HomeProgramModal(props: {
               ) : (
                 <div className="qr-frame__empty">
                   <QrCode size={48} aria-hidden />
-                  <p>En az bir etkinlik seçin; QR kod burada canlı oluşur.</p>
+                  <p>{qrError ?? 'En az bir etkinlik seçin; QR kod burada canlı oluşur.'}</p>
                 </div>
               )}
             </div>
@@ -323,10 +395,12 @@ export function ProgramPreview({ program }: { program: HomeProgram }) {
         {program.ageGroup} yaş · haftalık {program.weeklyMinutesGoal} dk
       </p>
       <ul className="program-preview__list">
-        {program.items.map((it) => (
-          <li key={it.gameId}>
+        {program.items.map((it, idx) => (
+          <li key={it.itemId ?? `${it.gameId}-${idx}`}>
             <span aria-hidden>{GAME_CATALOG[it.gameId].emoji}</span> {GAME_CATALOG[it.gameId].title}
             <span className="muted">
+              {it.gameId === 'dinle' && it.mode ? ` · ${it.mode === 'bahce' ? 'Bahçe' : 'Koy'}` : ''}
+              {it.gameId === 'ses' && it.pairKey ? ` · ${it.pairKey === 'mix' ? 'Karışık' : it.pairKey.toUpperCase()}` : ''}
               {GAME_CATALOG[it.gameId].maxLevel > 1 ? ` · Sv. ${it.level}` : ''} · {it.targetRounds} tur
             </span>
             {it.note ? <span className="program-preview__note">{it.note}</span> : null}

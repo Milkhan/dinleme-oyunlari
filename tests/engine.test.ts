@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateSingleChoiceRound } from '@/engine/singleChoice';
 import { generateMemoryRound, getUnifiedMemoryPool } from '@/engine/memory';
@@ -8,6 +10,7 @@ import { createSeededRng } from '@/engine/random';
 import { clearAllBags } from '@/engine/shuffleBag';
 import {
   applyHomeProgramToProfile,
+  computeGameCups,
   createProfile,
   exportProfilesJson,
   importProfilesJson,
@@ -17,7 +20,7 @@ import {
 } from '@/engine/storage';
 import { decodeHomeProgram, encodeHomeProgram } from '@/engine/homeProgram';
 import { buildAllStaticSpeechKeys, buildStudioWordGroups } from '@/data/studioWords';
-import { CONFUSABLE_INITIAL_WORDS, RG_GROUPS } from '@/data/phonology';
+import { BABY_ANIMALS, BABY_EVERYDAY, CONFUSABLE_INITIAL_WORDS, RG_GROUPS } from '@/data/phonology';
 
 describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
   beforeEach(() => {
@@ -290,5 +293,98 @@ describe('v2.0 Davranış, Migrasyon & Klinik Doğrulama Testleri', () => {
     expect(all).toContain('topu kırmızı kutuya koy');
     expect(all).toContain('topu çocuğa ver');
     expect(all).toContain('taşıtlar');
+  });
+
+  it('v1 -> v2 migrasyonu eski dinle yıldız ve seviyesini sıfırlamadan korur', () => {
+    const legacy = {
+      id: 'old_dinle',
+      name: 'Y.E.',
+      avatar: '🧒',
+      ageGroup: '3-6' as const,
+      levels: { dinle: 3 },
+      stars: { dinle: 12 },
+      prefs: { dinleMode: 'koy' },
+    } as unknown as Parameters<typeof migrateProfile>[0];
+
+    const m = migrateProfile(legacy);
+    expect(m.dinleProgress.koy.level).toBe(3);
+    expect(m.dinleProgress.koy.totalStars).toBe(12);
+    expect(m.levels.dinle).toBe(3);
+  });
+
+  it('Ses nerede L1 ve L2 zorunlu sağ-sol salınımı yapmaz; üst üste aynı yön gelebilir', () => {
+    const rng = createSeededRng(77);
+    let consecutiveSame = 0;
+    let prev = '';
+    for (let i = 0; i < 100; i++) {
+      const r = generateSingleChoiceRound({ gameId: 'yon', level: 1, rng, bagScope: 'test-yon-l1' });
+      if (r.answer === prev) consecutiveSame++;
+      prev = r.answer;
+    }
+    expect(consecutiveSame).toBeGreaterThan(20);
+  });
+
+  it('computeGameCups Bahçe için 5 yıldızda 1 kupa, Koy için 4 yıldızda 1 kupa hesaplar', () => {
+    let p = createProfile({ name: 'B.C.', avatar: '🧒', ageGroup: '3-6' });
+    for (let i = 0; i < 4; i++) {
+      p = recordDinleOutcome(p, 'bahce', { hadMistakeThisRound: false, repeatCount: 0 }).updated;
+    }
+    expect(computeGameCups(p, 'dinle')).toBe(0);
+    p = recordDinleOutcome(p, 'bahce', { hadMistakeThisRound: false, repeatCount: 0 }).updated;
+    expect(computeGameCups(p, 'dinle')).toBe(1);
+    for (let i = 0; i < 4; i++) {
+      p = recordDinleOutcome(p, 'koy', { hadMistakeThisRound: false, repeatCount: 0 }).updated;
+    }
+    expect(computeGameCups(p, 'dinle')).toBe(2);
+  });
+
+  it('Kesirli level (1.5) HomeProgram ve profil migrasyonunda tamsayıya yuvarlanır ve patlamaz', () => {
+    const rawProg = {
+      id: 'hp_frac',
+      title: 'Kesirli Test',
+      createdAt: '2026-12-28T12:00:00Z',
+      ageGroup: '3-6' as const,
+      weeklyMinutesGoal: 30,
+      items: [{ gameId: 'dinle' as const, mode: 'bahce', level: 1.5, targetRounds: 4.9 }],
+    };
+    const decoded = decodeHomeProgram(encodeHomeProgram(rawProg));
+    expect(decoded.items[0].level).toBe(1);
+    expect(decoded.items[0].targetRounds).toBe(4);
+
+    const p = migrateProfile({ levels: { bellek: 2.7, hangisi: 3.9 } } as unknown as Parameters<typeof migrateProfile>[0]);
+    expect(p.levels.bellek).toBe(2);
+    expect(p.levels.hangisi).toBe(3);
+  });
+
+  it('Statik konuşma (tr-v2) ve 0-3 SFX manifestleri tüm anahtarları ve disk dosyalarını eksiksiz kapsar', () => {
+    const root = path.resolve(__dirname, '..');
+    const speechManifest = JSON.parse(
+      fs.readFileSync(path.join(root, 'public/audio/tr-v2/manifest.json'), 'utf-8')
+    ) as { version: number; clips: Record<string, string> };
+    expect(speechManifest.version).toBeGreaterThanOrEqual(3);
+
+    const expectedSpeechKeys = buildAllStaticSpeechKeys();
+    for (const key of expectedSpeechKeys) {
+      const rel = speechManifest.clips[key];
+      expect(rel, `Eksik konuşma anahtarı: ${key}`).toBeTruthy();
+      const abs = path.join(root, 'public', rel.replace(/^\//, ''));
+      expect(fs.existsSync(abs), `Diskte eksik MP3: ${rel}`).toBe(true);
+    }
+
+    const sfxManifest = JSON.parse(
+      fs.readFileSync(path.join(root, 'public/audio/sfx/manifest.json'), 'utf-8')
+    ) as { version: number; clips: Record<string, string>; credits: Array<{ id: string; license: string }> };
+    expect(sfxManifest.version).toBeGreaterThanOrEqual(2);
+
+    const expectedSfxIds = [...BABY_ANIMALS, ...BABY_EVERYDAY].map((x) => x.id);
+    for (const id of expectedSfxIds) {
+      const rel = sfxManifest.clips[id];
+      expect(rel, `Eksik SFX anahtarı: ${id}`).toBeTruthy();
+      const abs = path.join(root, 'public', rel.replace(/^\//, ''));
+      expect(fs.existsSync(abs), `Diskte eksik SFX MP3: ${rel}`).toBe(true);
+    }
+    for (const c of sfxManifest.credits) {
+      expect(c.license.toLowerCase()).not.toContain('google actions');
+    }
   });
 });

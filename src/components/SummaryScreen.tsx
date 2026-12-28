@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { FileDown, Loader2, Trophy } from 'lucide-react';
 import { ERBER_LABELS, GAME_CATALOG } from '@/data/activities';
 import { CONFUSABLE_PAIRS, LING6_SPECS } from '@/data/phonology';
+import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
+import { computeGameCups } from '@/engine/storage';
 import type { ErberStage, GameId, Profile } from '@/types/game';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
 import { ErberTags, ScreenHeader, cx, formatDateTr, useToast, Toast } from '@/components/common';
@@ -87,7 +89,11 @@ export function SummaryScreen(props: { profile: Profile; onBack: () => void }) {
                 const meta = GAME_CATALOG[id];
                 const st = profile.stats[id];
                 const rounds = st.firstTryOk + st.firstTryFail;
-                const cups = Math.floor((profile.stars[id] ?? 0) / 4);
+                const cups = computeGameCups(profile, id);
+                const levelText =
+                  id === 'dinle'
+                    ? `Koy ${profile.dinleProgress.koy.level}/${DINLE_MAX_LEVEL.koy} · Bahçe ${profile.dinleProgress.bahce.level}/${DINLE_MAX_LEVEL.bahce}`
+                    : `Seviye ${profile.levels[id]}/${meta.maxLevel}`;
                 return (
                   <article key={id} className={cx('summary-card', rounds === 0 && meta.scored && 'is-empty')}>
                     <span className="summary-card__emoji" aria-hidden>
@@ -97,7 +103,7 @@ export function SummaryScreen(props: { profile: Profile; onBack: () => void }) {
                       <h3 className="summary-card__title">{meta.title}</h3>
                       {meta.scored ? (
                         <p className="summary-card__meta">
-                          Seviye {profile.levels[id]}/{meta.maxLevel} · {rounds} tur ·{' '}
+                          {levelText} · {rounds} tur ·{' '}
                           <span className="inline-icon">
                             <Trophy size={14} aria-hidden /> {cups}
                           </span>
@@ -137,20 +143,24 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
   const maxTot = Math.max(1, ...erber.map((e) => e.tot));
 
   // Ses çifti karışıklık tablosu: L1-3 sözcük ayırt etme ile L4 ilk-ses/harf ayrı tutulur
-  const pairs = useMemo(() => {
-    const map = new Map<string, { ok: number; total: number; confusions: Map<string, number> }>();
+  const { pairs, initialSoundPairs } = useMemo(() => {
+    const wordMap = new Map<string, { ok: number; total: number; confusions: Map<string, number> }>();
+    const l4Map = new Map<string, { ok: number; total: number; confusions: Map<string, number> }>();
     for (const rec of profile.confusionLog) {
-      if (rec.taskType === 'initial-sound') continue;
-      const cur = map.get(rec.pairKey) ?? { ok: 0, total: 0, confusions: new Map<string, number>() };
+      const targetMap = rec.taskType === 'initial-sound' ? l4Map : wordMap;
+      const cur = targetMap.get(rec.pairKey) ?? { ok: 0, total: 0, confusions: new Map<string, number>() };
       cur.total++;
       if (rec.correct) cur.ok++;
       else {
         const k = `${rec.target} → ${rec.chosen}`;
         cur.confusions.set(k, (cur.confusions.get(k) ?? 0) + 1);
       }
-      map.set(rec.pairKey, cur);
+      targetMap.set(rec.pairKey, cur);
     }
-    return CONFUSABLE_PAIRS.filter((g) => map.has(g.key)).map((g) => ({ group: g, ...map.get(g.key)! }));
+    return {
+      pairs: CONFUSABLE_PAIRS.filter((g) => wordMap.has(g.key)).map((g) => ({ group: g, ...wordMap.get(g.key)! })),
+      initialSoundPairs: CONFUSABLE_PAIRS.filter((g) => l4Map.has(g.key)).map((g) => ({ group: g, ...l4Map.get(g.key)! })),
+    };
   }, [profile.confusionLog]);
 
   return (
@@ -185,7 +195,13 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
                     <td>
                       <ErberTags stages={meta.erberStages} />
                     </td>
-                    <td className="num">{meta.scored ? `${profile.levels[id]}/${meta.maxLevel}` : 'Puansız'}</td>
+                    <td className="num">
+                      {!meta.scored
+                        ? 'Puansız'
+                        : id === 'dinle'
+                          ? `Koy ${profile.dinleProgress.koy.level}/${DINLE_MAX_LEVEL.koy} · Bahçe ${profile.dinleProgress.bahce.level}/${DINLE_MAX_LEVEL.bahce}`
+                          : `${profile.levels[id]}/${meta.maxLevel}`}
+                    </td>
                     <td className="num">{tot > 0 ? `${st.firstTryOk} / ${tot}` : '—'}</td>
                     <td className="num">{st.totalRepeats}</td>
                   </tr>
@@ -272,6 +288,59 @@ function SpecialistView({ profile, gameIds }: { profile: Profile; gameIds: GameI
           </div>
         )}
       </section>
+
+      {initialSoundPairs.length > 0 ? (
+        <section className="card">
+          <h2 className="card__title">İlk Ses / Harf Bulma (Seviye 4 — Ayrı Takip)</h2>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Ses çifti</th>
+                  <th scope="col">Özellik</th>
+                  <th scope="col" className="num">
+                    İlk deneme doğru
+                  </th>
+                  <th scope="col" className="num">
+                    Toplam
+                  </th>
+                  <th scope="col">Sık karışma (hedef → seçilen)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {initialSoundPairs.map((p) => {
+                  const top = Array.from(p.confusions.entries())
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 3);
+                  return (
+                    <tr key={p.group.key}>
+                      <th scope="row" className="mono">
+                        {p.group.label}
+                      </th>
+                      <td className="small">{p.group.featureNote}</td>
+                      <td className="num">{p.ok}</td>
+                      <td className="num">{p.total}</td>
+                      <td>
+                        {top.length === 0 ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <span className="confusion-chips">
+                            {top.map(([k, n]) => (
+                              <span key={k} className="confusion-chip">
+                                {k} <strong>×{n}</strong>
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <section className="card">
         <h2 className="card__title">Ling-6 günlüğü (son 6)</h2>

@@ -9,9 +9,9 @@ import {
 } from '@/engine/storage';
 import { decodeHomeProgram } from '@/engine/homeProgram';
 import { loadVoiceSettings, saveVoiceSettings, stopAllAudio, type VoiceSettings } from '@/audio/audioEngine';
-import type { DinleMode, GameId, HomeProgram, Profile } from '@/types/game';
+import type { DinleMode, GameId, HomeProgram, HomeProgramItem, Profile } from '@/types/game';
 import { guardRoute, parsePath, readNavState, routePath, type NavState, type Route } from '@/router';
-import { bumpProgramProgress } from '@/state/programProgress';
+import { bumpProgramProgress, clearProgramProgress } from '@/state/programProgress';
 import { applyPwaUpdate, dismissPwa, subscribePwa, type PwaState } from '@/state/pwa';
 import { Modal, Toast, cx, useToast, type RoundOutcome } from '@/components/common';
 import { ProfileScreen } from '@/components/ProfileScreen';
@@ -294,8 +294,12 @@ export default function App() {
       if (!p) return false;
       const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome);
       commit(profilesRef.current.map((x) => (x.id === p.id ? updated : x)));
-      if (p.activeProgram && p.activeProgram.items.some((it) => it.gameId === gameId)) {
-        bumpProgramProgress(p.id, p.activeProgram.id, gameId);
+      if (p.activeProgram) {
+        for (const it of p.activeProgram.items) {
+          if (it.gameId !== gameId) continue;
+          if (gameId === 'ses' && it.pairKey && it.pairKey !== p.prefs.confusablePair) continue;
+          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId);
+        }
       }
       return leveledUp;
     },
@@ -309,11 +313,12 @@ export default function App() {
       if (!p) return false;
       const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome);
       commit(profilesRef.current.map((x) => (x.id === p.id ? updated : x)));
-      if (
-        p.activeProgram &&
-        p.activeProgram.items.some((it) => it.gameId === 'dinle' && (!it.mode || it.mode === mode))
-      ) {
-        bumpProgramProgress(p.id, p.activeProgram.id, 'dinle');
+      if (p.activeProgram) {
+        for (const it of p.activeProgram.items) {
+          if (it.gameId !== 'dinle') continue;
+          if (it.mode && it.mode !== mode) continue;
+          bumpProgramProgress(p.id, p.activeProgram.id, it.itemId ?? it.gameId);
+        }
       }
       return leveledUp;
     },
@@ -404,10 +409,34 @@ export default function App() {
   };
 
   const applyProgram = (profileId: string, program: HomeProgram) => {
+    const existing = profilesRef.current.find((p) => p.id === profileId)?.activeProgram;
+    if (existing && existing.id !== program.id) {
+      clearProgramProgress(profileId, existing.id);
+    }
     updateProfileById(profileId, (p) => applyHomeProgramToProfile(p, program));
     setActiveId(profileId);
     navigate({ name: 'home' });
     showToast(`“${program.title}” programı yüklendi`);
+  };
+
+  const playFromMenu = (gameId: GameId, item?: HomeProgramItem) => {
+    if (item) {
+      if (gameId === 'dinle' && (item.mode === 'koy' || item.mode === 'bahce')) {
+        const mode = item.mode;
+        updateActive((p) => ({
+          ...p,
+          prefs: { ...p.prefs, dinleMode: mode },
+          levels: { ...p.levels, dinle: p.dinleProgress[mode].level },
+        }));
+      } else if (gameId === 'ses' && item.pairKey) {
+        const pairKey = item.pairKey;
+        updateActive((p) => ({
+          ...p,
+          prefs: { ...p.prefs, confusablePair: pairKey },
+        }));
+      }
+    }
+    navigate({ name: 'game', gameId });
   };
 
   const changeVoice = (next: VoiceSettings) => {
@@ -484,7 +513,7 @@ export default function App() {
     content = (
       <HomeMenu
         profile={profile}
-        onPlay={(gameId) => navigate({ name: 'game', gameId })}
+        onPlay={playFromMenu}
         onTool={onTool}
         onSwitchProfile={() => navigate({ name: 'profiles' })}
         onBackToLanding={() => navigate({ name: 'landing' })}
@@ -523,6 +552,7 @@ export default function App() {
             applyProgram(profile.id, prog);
           }}
           onRemove={() => {
+            if (profile.activeProgram) clearProgramProgress(profile.id, profile.activeProgram.id);
             updateActive((p) => ({ ...p, activeProgram: null }));
             setProgramOpen(false);
             showToast('Ev programı kaldırıldı');

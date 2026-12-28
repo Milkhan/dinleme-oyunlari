@@ -37,12 +37,11 @@ export function KesfetScreen(props: { voice: VoiceSettings; onBack: () => void }
         type="button"
         className={cx('explore-card', isActive && 'is-playing')}
         onClick={() => onTap(item, kind)}
-        aria-label={`${capitalizeTr(item.name)}: ${item.onomatopoeia}`}
+        aria-label={capitalizeTr(item.name)}
       >
         <span className="explore-card__ripple" aria-hidden />
         <ItemVisual emoji={item.emoji} label={item.name} size="lg" framed={false} />
         <span className="explore-card__name">{capitalizeTr(item.name)}</span>
-        <span className="explore-card__sound">{item.onomatopoeia}</span>
       </button>
     );
   };
@@ -51,8 +50,8 @@ export function KesfetScreen(props: { voice: VoiceSettings; onBack: () => void }
     <GameShell title={meta.title} onBack={props.onBack} tip={meta.therapistTip} erberStages={meta.erberStages}>
       <div className="stage stage--wide">
         <div className="parent-note">
-          <strong>Birlikte oynayın:</strong> Resme dokunun, sesi birlikte taklit edin ve çocuğun bakışını, gülümsemesini
-          ya da sesle karşılık vermesini bekleyin. Puan tutulmaz.
+          <strong>Birlikte oynayın:</strong> Resme dokunun, gerçek sesi birlikte dinleyin ve çocuğun bakışını,
+          gülümsemesini ya da sesle karşılık vermesini bekleyin. Puan tutulmaz.
         </div>
         <section className="explore-section" aria-labelledby="kesfet-hayvan">
           <h2 id="kesfet-hayvan" className="section-title">

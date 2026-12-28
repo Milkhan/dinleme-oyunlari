@@ -54,8 +54,8 @@ export function decodeHomeProgram(code: string): HomeProgram {
         gameId: gid,
         mode,
         pairKey: it.pairKey,
-        level: Math.max(1, Math.min(maxL, Number(it.level) || 1)),
-        targetRounds: Math.max(1, Math.min(20, Number(it.targetRounds) || 4)),
+        level: Math.max(1, Math.min(maxL, Math.floor(Number(it.level)) || 1)),
+        targetRounds: Math.max(1, Math.min(20, Math.floor(Number(it.targetRounds)) || 4)),
         note: it.note?.slice(0, 80),
       };
     }),

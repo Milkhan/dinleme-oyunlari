@@ -129,6 +129,21 @@ function normalizeKategoriMode(raw: unknown): KategoriGameMode {
   return raw === 'degil' ? 'degil' : 'hangi';
 }
 
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Math.floor(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function computeGameCups(profile: Profile, gameId: GameId): number {
+  if (gameId === 'dinle') {
+    const k = profile.dinleProgress?.koy?.totalStars ?? 0;
+    const b = profile.dinleProgress?.bahce?.totalStars ?? 0;
+    return Math.floor(k / DINLE_STARS_PER_LEVEL.koy) + Math.floor(b / DINLE_STARS_PER_LEVEL.bahce);
+  }
+  return Math.floor((profile.stars[gameId] ?? 0) / 4);
+}
+
 export function normalizeHomeProgram(program: HomeProgram | null | undefined): HomeProgram | null {
   if (!program || !Array.isArray(program.items)) return null;
   const items = program.items
@@ -144,8 +159,8 @@ export function normalizeHomeProgram(program: HomeProgram | null | undefined): H
         ...it,
         itemId: it.itemId || `task-${idx + 1}`,
         mode,
-        level: Math.max(1, Math.min(maxLvl, Number(it.level) || 1)),
-        targetRounds: Math.max(1, Math.min(20, Number(it.targetRounds) || 4)),
+        level: clampInt(it.level, 1, maxLvl, 1),
+        targetRounds: clampInt(it.targetRounds, 1, 20, 4),
       };
     });
   if (items.length === 0) return null;
@@ -164,26 +179,50 @@ export function migrateProfile(p: Partial<Profile>): Profile {
   const mergedLevels = { ...base.levels, ...(p.levels ?? {}) };
   for (const id of ALL_GAME_IDS) {
     const maxL = GAME_CATALOG[id].maxLevel;
-    mergedLevels[id] = Math.max(1, Math.min(maxL, Number(mergedLevels[id]) || 1));
+    mergedLevels[id] = clampInt(mergedLevels[id], 1, maxL, 1);
   }
 
   const rawPrefs = (p.prefs ?? {}) as Record<string, unknown>;
   const dinleMode = normalizeDinleMode(rawPrefs.dinleMode);
   const kategoriGameMode = normalizeKategoriMode(rawPrefs.kategoriGameMode);
 
+  // Astra P0 #1 düzeltmesi: v1 profilinde dinleProgress yoksa eski levels.dinle & stars.dinle kayıpsız aktarılır
   const rawDinle = p.dinleProgress;
-  const dinleProgress: DinleProgress = {
-    koy: {
-      level: Math.max(1, Math.min(DINLE_MAX_LEVEL.koy, Number(rawDinle?.koy?.level) || 1)),
-      starsInLevel: Math.max(0, Number(rawDinle?.koy?.starsInLevel) || 0),
-      totalStars: Math.max(0, Number(rawDinle?.koy?.totalStars) || 0),
-    },
-    bahce: {
-      level: Math.max(1, Math.min(DINLE_MAX_LEVEL.bahce, Number(rawDinle?.bahce?.level) || 1)),
-      starsInLevel: Math.max(0, Number(rawDinle?.bahce?.starsInLevel) || 0),
-      totalStars: Math.max(0, Number(rawDinle?.bahce?.totalStars) || 0),
-    },
-  };
+  const legacyDinleStars = clampInt(p.stars?.dinle, 0, 100000, 0);
+  const legacyDinleLevel = clampInt(p.levels?.dinle, 1, 5, 1);
+
+  let dinleProgress: DinleProgress;
+  if (rawDinle && rawDinle.koy && rawDinle.bahce) {
+    dinleProgress = {
+      koy: {
+        level: clampInt(rawDinle.koy.level, 1, DINLE_MAX_LEVEL.koy, 1),
+        starsInLevel: clampInt(rawDinle.koy.starsInLevel, 0, DINLE_STARS_PER_LEVEL.koy - 1, 0),
+        totalStars: clampInt(rawDinle.koy.totalStars, 0, 100000, 0),
+      },
+      bahce: {
+        level: clampInt(rawDinle.bahce.level, 1, DINLE_MAX_LEVEL.bahce, 1),
+        starsInLevel: clampInt(rawDinle.bahce.starsInLevel, 0, DINLE_STARS_PER_LEVEL.bahce - 1, 0),
+        totalStars: clampInt(rawDinle.bahce.totalStars, 0, 100000, 0),
+      },
+    };
+  } else {
+    const isBahce = dinleMode === 'bahce';
+    const koyStars = isBahce ? 0 : legacyDinleStars;
+    const bahceStars = isBahce ? legacyDinleStars : 0;
+    dinleProgress = {
+      koy: {
+        level: isBahce ? 1 : clampInt(legacyDinleLevel, 1, DINLE_MAX_LEVEL.koy, 1),
+        starsInLevel: koyStars % DINLE_STARS_PER_LEVEL.koy,
+        totalStars: koyStars,
+      },
+      bahce: {
+        level: isBahce ? clampInt(legacyDinleLevel, 1, DINLE_MAX_LEVEL.bahce, 1) : 1,
+        starsInLevel: bahceStars % DINLE_STARS_PER_LEVEL.bahce,
+        totalStars: bahceStars,
+      },
+    };
+  }
+  mergedLevels.dinle = dinleProgress[dinleMode].level;
 
   const confusionLog: ConfusionRecord[] = Array.isArray(p.confusionLog)
     ? p.confusionLog.slice(-200).map((rec) => ({

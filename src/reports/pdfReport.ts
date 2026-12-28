@@ -3,6 +3,8 @@ import pdfFonts from 'pdfmake/build/vfs_fonts';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { CLINICIAN_CONFIG } from '@/config/clinician';
 import { ERBER_LABELS, GAME_CATALOG } from '@/data/activities';
+import { DINLE_MAX_LEVEL } from '@/engine/dinleVeYap';
+import { computeGameCups } from '@/engine/storage';
 import type { ErberStage, GameId, Profile } from '@/types/game';
 
 // pdfmake sanal dosya sistemi (Roboto Türkçe karakterleri ğ, ş, ı, İ, ç, ö, ü tam destekler)
@@ -64,13 +66,18 @@ export function buildSummaryDocDefinition(
     const meta = GAME_CATALOG[id];
     const st = profile.stats[id];
     const total = st.firstTryOk + st.firstTryFail;
-    const cups = Math.floor((profile.stars[id] ?? 0) / 4);
+    const cups = computeGameCups(profile, id);
     const erberText = meta.erberStages.map((e) => ERBER_LABELS[e].tr).join(', ');
+    const levelLabel = !meta.scored
+      ? 'Puansız'
+      : id === 'dinle'
+        ? `Koy ${profile.dinleProgress.koy.level}/${DINLE_MAX_LEVEL.koy}, Bahçe ${profile.dinleProgress.bahce.level}/${DINLE_MAX_LEVEL.bahce}`
+        : `${profile.levels[id]} / ${meta.maxLevel}`;
 
     if (audience === 'parent') {
       return [
         meta.title,
-        { text: meta.scored ? `${profile.levels[id]} / ${meta.maxLevel}` : 'Puansız', alignment: 'center' as const },
+        { text: levelLabel, alignment: 'center' as const },
         { text: String(total), alignment: 'center' as const },
         { text: meta.scored ? String(cups) : '—', alignment: 'center' as const },
       ];
@@ -79,7 +86,7 @@ export function buildSummaryDocDefinition(
     return [
       meta.title,
       erberText,
-      { text: meta.scored ? `${profile.levels[id]} / ${meta.maxLevel}` : 'Puansız', alignment: 'center' as const },
+      { text: levelLabel, alignment: 'center' as const },
       { text: total > 0 ? `${st.firstTryOk} / ${total}` : '—', alignment: 'center' as const },
       { text: String(st.totalRepeats), alignment: 'center' as const },
     ];

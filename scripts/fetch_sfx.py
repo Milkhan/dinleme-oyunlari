@@ -1,12 +1,14 @@
 #!/opt/homebrew/opt/python@3.13/bin/python3.13
 """
 0-3 yaş için 17 gerçek hayvan ve günlük nesne ses efekti toplayıcısı.
-Kaynaklar: Google Actions Sound Library + Wikimedia Commons (CC0 / CC BY / Public Domain).
-Her dosya 1.5-2.4 sn temiz kesilir, -23 LUFS / -1 dBTP normalize edilip 128 kbps MP3 kaydedilir.
+Tüm 17 kaynak Wikimedia Commons (Public Domain / CC0 / CC BY / CC BY-SA) — kısıtlayıcı NC ve
+Google Actions Sound Library kullanılmaz.
+Her dosya 1.5-2.3 sn temiz kesilir, -20 dBFS / -1.5 dBTP normalize edilip 128 kbps MP3 kaydedilir.
 """
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -16,19 +18,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SFX_DIR = ROOT / "public" / "audio" / "sfx"
-UA = "DinlemeOyunlari/2.0 (https://github.com/Milkhan/dinleme-oyunlari; educational audiology PWA)"
+MANIFEST_PATH = SFX_DIR / "manifest.json"
+UA = "DinlemeOyunlari/2.0.1 (https://github.com/Milkhan/dinleme-oyunlari; educational audiology PWA)"
 
-# Doğrudan doğrulanmış ücretsiz kaynaklar (Google Actions Sound Library & Wikimedia Commons)
-DIRECT_SOURCES: dict[str, tuple[str, str, float]] = {
-    # id: (url, license_label, max_dur_sec)
-    "araba": ("https://actions.google.com/sounds/v1/transportation/car_horn.ogg", "Google Actions Sound Library", 2.0),
-    "saat": ("https://actions.google.com/sounds/v1/household/clock_ticking.ogg", "Google Actions Sound Library", 2.4),
-    "zil": ("https://actions.google.com/sounds/v1/alarms/medium_bell_ringing_near.ogg", "Google Actions Sound Library", 2.2),
-    "su": ("https://actions.google.com/sounds/v1/water/water_drains_in_pipe.ogg", "Google Actions Sound Library", 2.2),
+# Wikimedia Commons doğrudan doğrulanmış dosya adları (öncelikli)
+WIKI_PREFERRED: dict[str, list[str]] = {
+    "araba": ["File:Car horn.ogg", "File:Car Horn.ogg", "File:Speeding-car-horn doppler effect sample.ogg"],
+    "saat": ["File:Clock ticking.ogg", "File:Wall clock ticking.ogg"],
+    "zil": ["File:Doorbell-classic-dingdong.ogg", "File:Sound Effect - Door Bell.ogg", "File:Doorbell.ogg"],
+    "su": ["File:Water drops dripping.ogg", "File:Water pouring.ogg", "File:Running water.ogg"],
 }
 
-# Wikimedia Commons araması (yalnızca .ogg / .wav / .mp3 gerçek ses kayıtları, 1.2 sn aralıklı)
 WIKI_SEARCH: dict[str, list[str]] = {
+    "araba": ["car horn", "automobile horn", "klaxon horn"],
+    "saat": ["clock ticking", "ticking clock", "mechanical clock"],
+    "zil": ["doorbell", "bell ding dong", "hand bell"],
+    "su": ["water pouring", "water running", "water splash", "water drops"],
     "köpek": ["dog bark", "barking dog"],
     "kedi": ["cat meow", "meow cat"],
     "inek": ["cow moo", "cattle moo"],
@@ -45,15 +50,58 @@ WIKI_SEARCH: dict[str, list[str]] = {
 }
 
 
+def strip_html(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", s or "")).strip()
+
+
 def fetch_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
 
 
-def find_wikimedia_audio(queries: list[str]) -> tuple[str, str, str] | None:
-    for q in queries:
-        time.sleep(1.1)
+def get_wiki_file_info(title: str) -> dict | None:
+    time.sleep(0.8)
+    info_url = (
+        "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo"
+        f"&iiprop=url|extmetadata&format=json&titles={urllib.parse.quote(title)}"
+    )
+    try:
+        info = fetch_json(info_url)
+        pages = info.get("query", {}).get("pages", {})
+        page = next(iter(pages.values()))
+        if "missing" in page:
+            return None
+        ii = page.get("imageinfo", [{}])[0]
+        file_url = ii.get("url")
+        if not file_url:
+            return None
+        ext = ii.get("extmetadata", {})
+        lic = strip_html(ext.get("LicenseShortName", {}).get("value", ""))
+        lic_url = strip_html(ext.get("LicenseUrl", {}).get("value", ""))
+        artist = strip_html(ext.get("Artist", {}).get("value", "")) or strip_html(ext.get("Credit", {}).get("value", "")) or "Wikimedia Commons contributor"
+        desc_url = ii.get("descriptionurl", f"https://commons.wikimedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}")
+        if not lic or "nc" in lic.lower() or "nd" in lic.lower() or "copyrighted" in lic.lower():
+            return None
+        return {
+            "title": page.get("title", title),
+            "url": file_url,
+            "sourcePage": desc_url,
+            "author": artist[:120],
+            "license": lic,
+            "licenseUrl": lic_url,
+        }
+    except Exception:
+        return None
+
+
+def find_wikimedia_audio(item_id: str) -> dict | None:
+    for title in WIKI_PREFERRED.get(item_id, []):
+        res = get_wiki_file_info(title)
+        if res:
+            return res
+    for q in WIKI_SEARCH.get(item_id, []):
+        time.sleep(1.0)
         search_url = (
             "https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6"
             f"&srlimit=8&format=json&srsearch={urllib.parse.quote(q + ' filetype:audio')}"
@@ -67,26 +115,9 @@ def find_wikimedia_audio(queries: list[str]) -> tuple[str, str, str] | None:
             title = h["title"]
             if not any(title.lower().endswith(ext) for ext in (".ogg", ".oga", ".wav", ".mp3", ".flac")):
                 continue
-            time.sleep(0.8)
-            info_url = (
-                "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo"
-                f"&iiprop=url|extmetadata&format=json&titles={urllib.parse.quote(title)}"
-            )
-            try:
-                info = fetch_json(info_url)
-                pages = info.get("query", {}).get("pages", {})
-                page = next(iter(pages.values()))
-                ii = page.get("imageinfo", [{}])[0]
-                file_url = ii.get("url")
-                lic = ii.get("extmetadata", {}).get("LicenseShortName", {}).get("value", "CC")
-                if not file_url:
-                    continue
-                # Kısıtlayıcı NC lisanslarını atla
-                if "nc" in lic.lower():
-                    continue
-                return (file_url, f"Wikimedia Commons ({title}, {lic})", title)
-            except Exception:
-                continue
+            res = get_wiki_file_info(title)
+            if res:
+                return res
     return None
 
 
@@ -103,7 +134,7 @@ def download_and_normalize(url: str, max_dur: float, out_path: Path) -> tuple[fl
             f"atrim=0:{max_dur},"
             "afade=t=in:st=0:d=0.03,"
             f"afade=t=out:st={max(0.2, max_dur - 0.15)}:d=0.15,"
-            "loudnorm=I=-23:TP=-1:LRA=7"
+            "loudnorm=I=-20:TP=-1.5:LRA=7"
         )
         subprocess.run(
             [
@@ -133,42 +164,65 @@ def ascii_id(s: str) -> str:
 
 def main() -> None:
     SFX_DIR.mkdir(parents=True, exist_ok=True)
+    existing = json.loads(MANIFEST_PATH.read_text(encoding="utf-8")) if MANIFEST_PATH.exists() else {}
+    old_credits = {c["id"]: c for c in existing.get("credits", [])}
+
     manifest: dict[str, str] = {}
     credits: list[dict[str, str]] = []
     missing: list[str] = []
 
-    for item_id, (url, lic, max_dur) in DIRECT_SOURCES.items():
+    for item_id in WIKI_SEARCH:
         fname = f"{ascii_id(item_id)}.mp3"
         out = SFX_DIR / fname
-        try:
-            dur, h = download_and_normalize(url, max_dur, out)
-            manifest[item_id] = f"/audio/sfx/{fname}"
-            credits.append({"id": item_id, "file": fname, "source": url, "license": lic, "dur": f"{dur:.2f}s", "sha1": h})
-            print(f"OK [direct] {item_id:10s} -> {fname} ({dur:.2f}s)", flush=True)
-        except Exception as e:
-            print(f"ERR [direct] {item_id}: {e}", flush=True)
-            missing.append(item_id)
+        old = old_credits.get(item_id)
 
-    for item_id, queries in WIKI_SEARCH.items():
-        res = find_wikimedia_audio(queries)
+        # Eğer mevcut dosya zaten Wikimedia Commons ise tekrar indirme, yalnız yazar/lisans bilgisini zenginleştir
+        if old and out.exists() and "wikimedia" in (old.get("license", "") + old.get("source", "")).lower():
+            m = re.search(r"(File:[^,)]+)", old.get("license", ""))
+            title = m.group(1).strip() if m else None
+            info = get_wiki_file_info(title) if title else None
+            manifest[item_id] = f"/audio/sfx/{fname}"
+            credits.append({
+                "id": item_id,
+                "file": fname,
+                "title": info["title"] if info else (title or fname),
+                "author": info["author"] if info else "Wikimedia Commons contributor",
+                "license": info["license"] if info else old.get("license", ""),
+                "licenseUrl": info["licenseUrl"] if info else "",
+                "sourcePage": info["sourcePage"] if info else old.get("source", ""),
+                "dur": old.get("dur", ""),
+                "sha1": old.get("sha1", ""),
+            })
+            print(f"KEEP [wiki] {item_id:10s} -> {fname} | {credits[-1]['license']} | {credits[-1]['author'][:40]}", flush=True)
+            continue
+
+        # Google Actions veya eksik dosya -> Wikimedia Commons'tan indir
+        res = find_wikimedia_audio(item_id)
         if not res:
             print(f"MISS [wiki] {item_id}", flush=True)
             missing.append(item_id)
             continue
-        url, lic, _ = res
-        fname = f"{ascii_id(item_id)}.mp3"
-        out = SFX_DIR / fname
         try:
-            dur, h = download_and_normalize(url, 2.3, out)
+            dur, h = download_and_normalize(res["url"], 2.2, out)
             manifest[item_id] = f"/audio/sfx/{fname}"
-            credits.append({"id": item_id, "file": fname, "source": url, "license": lic, "dur": f"{dur:.2f}s", "sha1": h})
-            print(f"OK [wiki]   {item_id:10s} -> {fname} ({dur:.2f}s) | {lic}", flush=True)
+            credits.append({
+                "id": item_id,
+                "file": fname,
+                "title": res["title"],
+                "author": res["author"],
+                "license": res["license"],
+                "licenseUrl": res["licenseUrl"],
+                "sourcePage": res["sourcePage"],
+                "dur": f"{dur:.2f}s",
+                "sha1": h,
+            })
+            print(f"NEW  [wiki] {item_id:10s} -> {fname} ({dur:.2f}s) | {res['license']} | {res['title']}", flush=True)
         except Exception as e:
-            print(f"ERR [wiki]  {item_id}: {e}", flush=True)
+            print(f"ERR  [wiki] {item_id}: {e}", flush=True)
             missing.append(item_id)
 
-    (SFX_DIR / "manifest.json").write_text(
-        json.dumps({"schema": "dinleme-oyunlari-sfx", "version": 1, "clips": manifest, "credits": credits}, ensure_ascii=False, indent=2),
+    MANIFEST_PATH.write_text(
+        json.dumps({"schema": "dinleme-oyunlari-sfx", "version": 2, "clips": manifest, "credits": credits}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     print(f"SONUC: ok={len(manifest)}/17, missing={missing}")

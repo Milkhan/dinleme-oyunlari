@@ -30,14 +30,19 @@ export async function saveVoiceClip(word: string, blob: Blob): Promise<void> {
 }
 
 export async function getVoiceClip(word: string): Promise<Blob | null> {
-  const key = normalizeSpeechKey(word);
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve((req.result as Blob | undefined) ?? null);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    if (typeof indexedDB === 'undefined') return null;
+    const key = normalizeSpeechKey(word);
+    const db = await openDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => resolve((req.result as Blob | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function deleteVoiceClip(word: string): Promise<void> {

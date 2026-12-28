@@ -123,8 +123,12 @@ export function generateSingleChoiceRound(params: SingleChoiceParams): SingleCho
                 { val: 'orta', label: 'Orta', emoji: '⏺️', pan: 0 },
                 { val: 'sag', label: 'Sağ', emoji: '➡️', pan: 0.9 },
               ];
-      // Çakışmayan blok torbası: Seviye 3'te sol, orta, sağ mutlaka dengeli gelir
-      const chosen = drawFromBag(`${scope}:yon:l${clamped}`, specs, (s) => s.val, rng);
+      // L1 ve L2 (2 şık): gerçek rastgelelik (zorunlu sağ-sol-sağ-sol döngüsü yok).
+      // L3 (3 şık): çakışmayan 3'lü blok torbası ile sol/orta/sağ dengesi.
+      const chosen =
+        clamped === 3
+          ? drawFromBag(`${scope}:yon:l3`, specs, (s) => s.val, rng)
+          : pickOne(specs, rng);
       return {
         gameId: 'yon',
         level: clamped,

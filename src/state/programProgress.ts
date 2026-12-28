@@ -1,5 +1,3 @@
-import type { GameId } from '@/types/game';
-
 /**
  * Aktif Terapist Ev Programı için tur ilerlemesi.
  * Profil şemasını değiştirmemek için ayrı bir localStorage anahtarında tutulur:
@@ -9,7 +7,7 @@ function key(profileId: string, programId: string): string {
   return `dbo_program_progress_${profileId}_${programId}`;
 }
 
-export type ProgramProgress = Partial<Record<GameId, number>>;
+export type ProgramProgress = Record<string, number>;
 
 export function loadProgramProgress(profileId: string, programId: string): ProgramProgress {
   try {
@@ -22,9 +20,9 @@ export function loadProgramProgress(profileId: string, programId: string): Progr
   }
 }
 
-export function bumpProgramProgress(profileId: string, programId: string, gameId: GameId): ProgramProgress {
+export function bumpProgramProgress(profileId: string, programId: string, taskKey: string): ProgramProgress {
   const cur = loadProgramProgress(profileId, programId);
-  const next: ProgramProgress = { ...cur, [gameId]: (cur[gameId] ?? 0) + 1 };
+  const next: ProgramProgress = { ...cur, [taskKey]: (cur[taskKey] ?? 0) + 1 };
   try {
     localStorage.setItem(key(profileId, programId), JSON.stringify(next));
   } catch {
