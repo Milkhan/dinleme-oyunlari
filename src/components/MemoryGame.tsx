@@ -114,6 +114,7 @@ export function MemoryGame(props: GameBridge & { voice: VoiceSettings }) {
         const leveled = props.onRecord('bellek', {
           hadMistakeThisRound: hadMistake.current,
           repeatCount: repeatCount.current,
+          playedLevel: round.level,
         });
         if (leveled) showToast(`Harika! Artık ${Math.min(3, round.level + 1)} öğelik dizi`);
         timers.schedule(newRound, leveled ? 2400 : 1800);

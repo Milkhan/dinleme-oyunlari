@@ -301,7 +301,7 @@ export function playSuccessChime(): void {
   });
 }
 
-function startFilteredNoiseNode(ctx: AudioContext, gainLevel: number, durationSec: number): AudioBufferSourceNode {
+function startFilteredNoiseNode(ctx: AudioContext, gainLevel: number, durationSec?: number): AudioBufferSourceNode {
   const frameCount = ctx.sampleRate * 2;
   const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -321,8 +321,10 @@ function startFilteredNoiseNode(ctx: AudioContext, gainLevel: number, durationSe
   const t = ctx.currentTime;
   gain.gain.setValueAtTime(0, t);
   gain.gain.linearRampToValueAtTime(gainLevel, t + 0.3);
-  gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
-  gain.gain.linearRampToValueAtTime(0, t + durationSec);
+  if (durationSec !== undefined) {
+    gain.gain.setValueAtTime(gainLevel, t + Math.max(0.4, durationSec - 0.3));
+    gain.gain.linearRampToValueAtTime(0, t + durationSec);
+  }
 
   src.connect(filter);
   filter.connect(gain);
@@ -331,7 +333,9 @@ function startFilteredNoiseNode(ctx: AudioContext, gainLevel: number, durationSe
   activeNodes.add(src);
   src.onended = () => activeNodes.delete(src);
   src.start(t);
-  src.stop(t + durationSec + 0.1);
+  if (durationSec !== undefined) {
+    src.stop(t + durationSec + 0.1);
+  }
   return src;
 }
 
@@ -713,8 +717,9 @@ export async function playNoiseWithWord(
 
   const leadSec = 0.8;
   const noiseStartTime = ctx.currentTime;
-  // Uzun yüklemelerde gürültü sözcükten önce kesilmesin diye geniş süre; sözcük bitince onended durdurur
-  const noiseNode = startFilteredNoiseNode(ctx, noiseGain, 20.0);
+  // Süresiz döngü: ne kadar uzun yükleme olursa olsun gürültü sözcük bitmeden kesilmez;
+  // sözcük bitince onended veya hata/iptalde açıkça durdurulur.
+  const noiseNode = startFilteredNoiseNode(ctx, noiseGain);
 
   // Konuşma tamponunu önceden hazırla (önce kullanıcı kaydı, yoksa statik MP3)
   let buffers: Array<{ buffer: AudioBuffer; startSec: number; endSec: number }> | null = null;
@@ -805,7 +810,10 @@ export async function playNoiseWithWord(
   const fallbackStat = await resolveStaticBuffersForText(text, sessionId, signal);
   if (sessionId !== playbackSession) return 'cancelled';
   if (fallbackStat) {
-    onSpeechStart?.();
+    // playBuffersSequentially 0.02 sn ofsetle başlar; cevap kilidi ses başladıktan sonra açılır
+    scheduleSessionTimer(() => {
+      if (sessionId === playbackSession) onSpeechStart?.();
+    }, 30);
     const ok = await playBuffersSequentially(fallbackStat, sessionId, 0.04);
     try {
       noiseNode.stop(ctx.currentTime + 0.4);

@@ -12,6 +12,8 @@ import type { DinleMode, ErberStage, GameId, HomeProgramItem, Profile } from '@/
 export interface RoundOutcome {
   hadMistakeThisRound: boolean;
   repeatCount: number;
+  /** Turun gerçekten oynandığı seviye (tur açıkken program/seviye değişirse yanlış göreve yazılmaz) */
+  playedLevel?: number;
 }
 
 /** Oyun ekranlarının App'ten aldığı ortak bağlantılar */

@@ -361,23 +361,33 @@ export default function App() {
       task?: { profileId: string; programId: string; item: HomeProgramItem } | null
     ): boolean => {
       let didLevelUp = false;
-      mutateProfiles((current) => {
+      let targetProfile: Profile | null = null;
+      let boundMatch = false;
+      let playedLevel = outcome.playedLevel ?? 1;
+
+      const res = mutateProfiles((current) => {
         const p = current.find((x) => x.id === profileId);
         if (!p) return current;
-        const isBoundTask = Boolean(
+        targetProfile = p;
+        boundMatch = Boolean(
           task &&
             task.profileId === profileId &&
             p.activeProgram?.id === task.programId &&
             task.item.gameId === gameId
         );
-        const playedLevel = isBoundTask ? task!.item.level : (p.levels[gameId] ?? 1);
+        playedLevel = outcome.playedLevel ?? (boundMatch ? task!.item.level : (p.levels[gameId] ?? 1));
         const { updated, leveledUp } = recordRoundOutcome(p, gameId, outcome, {
-          suppressAutoLevelUp: isBoundTask,
+          suppressAutoLevelUp: boundMatch,
         });
         didLevelUp = leveledUp;
+        return current.map((x) => (x.id === p.id ? updated : x));
+      });
+
+      if ((res.saved || res.status === 'unavailable') && targetProfile) {
+        const p: Profile = targetProfile;
         if (p.activeProgram) {
-          if (isBoundTask) {
-            bumpProgramProgress(p.id, p.activeProgram.id, task!.item.itemId ?? task!.item.gameId, p.activeProgram);
+          if (boundMatch && task) {
+            bumpProgramProgress(p.id, p.activeProgram.id, task.item.itemId ?? task.item.gameId, p.activeProgram);
           } else {
             for (const it of p.activeProgram.items) {
               if (it.gameId !== gameId) continue;
@@ -387,8 +397,7 @@ export default function App() {
             }
           }
         }
-        return current.map((x) => (x.id === p.id ? updated : x));
-      });
+      }
       return didLevelUp;
     },
     [mutateProfiles]
@@ -402,24 +411,34 @@ export default function App() {
       task?: { profileId: string; programId: string; item: HomeProgramItem } | null
     ): boolean => {
       let didLevelUp = false;
-      mutateProfiles((current) => {
+      let targetProfile: Profile | null = null;
+      let boundMatch = false;
+      let playedLevel = outcome.playedLevel ?? 1;
+
+      const res = mutateProfiles((current) => {
         const p = current.find((x) => x.id === profileId);
         if (!p) return current;
-        const isBoundTask = Boolean(
+        targetProfile = p;
+        boundMatch = Boolean(
           task &&
             task.profileId === profileId &&
             p.activeProgram?.id === task.programId &&
             task.item.gameId === 'dinle' &&
             (!task.item.mode || task.item.mode === mode)
         );
-        const playedLevel = isBoundTask ? task!.item.level : p.dinleProgress[mode].level;
+        playedLevel = outcome.playedLevel ?? (boundMatch ? task!.item.level : p.dinleProgress[mode].level);
         const { updated, leveledUp } = recordDinleOutcome(p, mode, outcome, {
-          suppressAutoLevelUp: isBoundTask,
+          suppressAutoLevelUp: boundMatch,
         });
         didLevelUp = leveledUp;
+        return current.map((x) => (x.id === p.id ? updated : x));
+      });
+
+      if ((res.saved || res.status === 'unavailable') && targetProfile) {
+        const p: Profile = targetProfile;
         if (p.activeProgram) {
-          if (isBoundTask) {
-            bumpProgramProgress(p.id, p.activeProgram.id, task!.item.itemId ?? task!.item.gameId, p.activeProgram);
+          if (boundMatch && task) {
+            bumpProgramProgress(p.id, p.activeProgram.id, task.item.itemId ?? task.item.gameId, p.activeProgram);
           } else {
             for (const it of p.activeProgram.items) {
               if (it.gameId !== 'dinle') continue;
@@ -429,8 +448,7 @@ export default function App() {
             }
           }
         }
-        return current.map((x) => (x.id === p.id ? updated : x));
-      });
+      }
       return didLevelUp;
     },
     [mutateProfiles]
@@ -602,7 +620,8 @@ export default function App() {
           navigate({ name: 'home' });
         }}
         onCreate={(p) => {
-          mutateProfiles((current) => [...current, p]);
+          const res = mutateProfiles((current) => [...current, p]);
+          if (!res.saved && res.status !== 'unavailable') return;
           if (pendingProgram) {
             setPendingTarget(p.id);
           } else {

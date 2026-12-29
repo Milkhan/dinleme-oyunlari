@@ -1,6 +1,6 @@
 {
   "name": "dinleme-oyunlari",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "private": true,
   "description": "0–6 yaş çocuklar için Türkçe işitsel beceri ve dinleme oyunları (PWA)",
   "type": "module",

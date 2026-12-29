@@ -136,6 +136,7 @@ export function DinleVeYapGame(props: GameBridge & { voice: VoiceSettings }) {
       const outcome = {
         hadMistakeThisRound: hadMistake.current,
         repeatCount: repeatCount.current,
+        playedLevel: round.level,
       };
       const leveled = props.onRecordDinle
         ? props.onRecordDinle(round.mode, outcome)

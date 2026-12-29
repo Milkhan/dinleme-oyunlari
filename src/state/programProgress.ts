@@ -59,9 +59,9 @@ export function migrateProgramProgressOnce(profileId: string, program: HomeProgr
     ) {
       const existingTaskCount = typeof next[tid] === 'number' ? next[tid] : 0;
       const legacyCount = next[legacyKey];
-      // v2.0.2 tohumlamışsa (existing >= legacy, ör. {ses:3, task-1:4}) mükerrer toplama yapma;
-      // v2.0.1 artığıysa (existing < legacy, ör. {ses:3, task-1:1}) topla -> 4.
-      next[tid] = existingTaskCount >= legacyCount ? existingTaskCount : existingTaskCount + legacyCount;
+      // v2.0.2 tohumlamışsa (existing > legacy, ör. {ses:3, task-1:4}) mükerrer toplama yapma;
+      // v2.0.1 artığıysa (existing <= legacy, ör. {ses:3, task-1:1} veya {ses:3, task-1:3}) topla.
+      next[tid] = existingTaskCount > legacyCount ? existingTaskCount : existingTaskCount + legacyCount;
       delete next[legacyKey];
       claimedLegacyGames.add(legacyKey);
       changed = true;

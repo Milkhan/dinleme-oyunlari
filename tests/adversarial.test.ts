@@ -369,4 +369,73 @@ describe('v2.0.3 Düşmanca & Eşzamanlı Senaryo Testleri (P0 / P1 Kilitleri)',
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: orig });
     }
   });
+
+  it('v2.0.5: boş kimlikli profil her okumada deterministik p_missing_0 alır', () => {
+    const store = createMemStorage();
+    store.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ version: 2, profiles: [{ id: '', name: 'Adsız', avatar: '🧒', ageGroup: '3-6' }] })
+    );
+    const id1 = loadProfilesResult(store).profiles[0].id;
+    const id2 = loadProfilesResult(store).profiles[0].id;
+    expect(id1).toBe('p_missing_0');
+    expect(id2).toBe(id1);
+  });
+
+  it('v2.0.5: kota hatasında updater yalnız 1 kez çalışır ve diske yazılmayan B geri alınır', () => {
+    const a = createProfile({ name: 'A', avatar: '🧒', ageGroup: '3-6' });
+    const b = createProfile({ name: 'B', avatar: '👧', ageGroup: '3-6' });
+    const quotaStore = {
+      getItem: (k: string) => (k === STORAGE_KEY ? JSON.stringify({ version: 3, profiles: [a] }) : null),
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+    let calls = 0;
+    const res = mutateProfilesInStorage(
+      (cur) => {
+        calls += 1;
+        return [...cur, b];
+      },
+      [a],
+      quotaStore
+    );
+    expect(calls).toBe(1);
+    expect(res.saved).toBe(false);
+    expect(res.saveError).toBe('quota');
+    expect(res.profiles.map((x) => x.id)).toEqual([a.id]);
+  });
+
+  it('v2.0.5: v2.0.1 {ses:3, task-1:3} göçte 6 olur (3+3)', () => {
+    const mem: Record<string, string> = {};
+    const orig = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => mem[k] ?? null,
+        setItem: (k: string, v: string) => {
+          mem[k] = v;
+        },
+        removeItem: (k: string) => {
+          delete mem[k];
+        },
+      },
+    });
+    try {
+      const prog = {
+        id: 'hp_eq',
+        title: 'Eşit Sayaç',
+        createdAt: '2026-12-28T00:00:00Z',
+        ageGroup: '3-6' as const,
+        weeklyMinutesGoal: 30,
+        items: [{ itemId: 'task-1', gameId: 'ses' as const, level: 1, targetRounds: 10 }],
+      };
+      mem['dbo_program_progress_p1_hp_eq'] = JSON.stringify({ ses: 3, 'task-1': 3 });
+      const res = migrateProgramProgressOnce('p1', prog);
+      expect(res['task-1']).toBe(6);
+      expect(res['ses']).toBeUndefined();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: orig });
+    }
+  });
 });

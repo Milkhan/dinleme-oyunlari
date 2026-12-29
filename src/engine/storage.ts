@@ -176,10 +176,11 @@ export function loadProfilesResult(storage?: Storage): ProfilesLoadResult {
       return { status: 'corrupt', profiles: [], corruptBackupKey: backupKey };
     }
     const valid: Profile[] = [];
-    for (const item of parsed.profiles) {
+    for (let i = 0; i < parsed.profiles.length; i++) {
+      const item = parsed.profiles[i];
       if (!item || typeof item !== 'object') continue;
       try {
-        valid.push(migrateProfile(item as Partial<Profile>));
+        valid.push(migrateProfile(item as Partial<Profile>, `p_missing_${i}`));
       } catch {
         // Bozuk tekil kayıt diğer profilleri bozmaz
       }
@@ -238,9 +239,9 @@ export function mutateProfilesInStorage(
     saveProfiles(next, storage);
     return { status: loaded.status, profiles: next, saved: true };
   } catch {
-    // Kota hatasında bellek içi fallbackList üzerinden güncellenmiş listeyi koru
-    const memNext = dedupeProfileIds(updater(fallbackList));
-    return { status: loaded.status, profiles: memNext, saved: false, saveError: 'quota' };
+    // Kota hatasında diske yazılamayan yarım durumu kabul etme; disk gerçeğini (base) koru
+    // ve updater'ı ikinci kez çalıştırma.
+    return { status: loaded.status, profiles: base, saved: false, saveError: 'quota' };
   }
 }
 
@@ -343,7 +344,7 @@ export function normalizeHomeProgram(program: HomeProgram | null | undefined): H
   };
 }
 
-export function migrateProfile(p: Partial<Profile>): Profile {
+export function migrateProfile(p: Partial<Profile>, fallbackId?: string): Profile {
   const safeName = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 20) : 'Kişi 1';
   const safeAvatar = typeof p.avatar === 'string' && p.avatar.trim() ? p.avatar.trim().slice(0, 8) : '🧒';
   const safeDeviceType: DeviceType =
@@ -540,7 +541,7 @@ export function migrateProfile(p: Partial<Profile>): Profile {
       : base.prefs.confusablePair;
 
   return {
-    id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : base.id,
+    id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : (fallbackId ?? base.id),
     schemaVersion: CURRENT_PROFILE_SCHEMA_VERSION,
     name: safeName,
     avatar: safeAvatar,
@@ -749,9 +750,10 @@ export function importProfilesJson(raw: string): Profile[] {
     throw new Error('Geçersiz yedek dosyası biçimi.');
   }
   const out: Profile[] = [];
-  for (const item of parsed.profiles) {
+  for (let i = 0; i < parsed.profiles.length; i++) {
+    const item = parsed.profiles[i];
     if (!item || typeof item !== 'object') continue;
-    out.push(migrateProfile(item as Partial<Profile>));
+    out.push(migrateProfile(item as Partial<Profile>, `p_import_${i}`));
   }
   if (parsed.programProgress) {
     importAllProgramProgress(parsed.programProgress);

@@ -212,6 +212,7 @@ export function SingleChoiceGame(props: Props) {
       const leveled = props.onRecord(gameId, {
         hadMistakeThisRound: hadMistake.current,
         repeatCount: repeatCount.current,
+        playedLevel: round.level,
       });
       if (leveled) {
         const next = Math.min(meta.maxLevel, (profileRef.current.levels[gameId] ?? 1) + 1);
